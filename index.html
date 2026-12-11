@@ -85,9 +85,11 @@ textarea{width:100%;min-height:90px;font:12px ui-monospace,Menlo,monospace;borde
     <h1 id="wlabel"></h1>
     <button id="next" aria-label="Settimana successiva">›</button>
   </header>
+  <section id="diag" class="card" hidden style="border-color:#f59e0b"></section>
   <section id="hero" class="card"></section>
   <section id="today" class="card" hidden></section>
   <section id="days" class="card"></section>
+  <p class="hint" id="foot" style="text-align:center"></p>
   <section class="card">
     <details id="settings">
       <summary>⚙︎ Impostazioni e backup</summary>
@@ -516,11 +518,23 @@ document.getElementById('b_imp').onclick=function(){
   save(LS_D,days);render();toast('Importate '+n+' timbrature');
 };
 
+
+/* ---------- diagnostica: dove salva iOS ---------- */
+function diag(){
+  var standalone=window.navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
+  var ok=true;try{localStorage.setItem('ore.test','1');localStorage.removeItem('ore.test')}catch(e){ok=false}
+  var el=document.getElementById('diag'),h='';
+  if(!ok)h='<b>Il telefono non permette di salvare.</b><div class="sub">Probabilmente è una scheda di Navigazione privata o sono bloccati i cookie. Apri il link in una scheda normale di Safari.</div>';
+  else if(standalone)h='<b>Stai usando l’icona come “web app”.</b><div class="sub">In questa modalità iOS tiene i dati separati da Safari, dove scrive il comando, quindi qui non vedi le timbrature. Elimina l’icona dalla Home e riaggiungila da Safari con <b>“Apri come web app” disattivato</b>.</div>';
+  el.innerHTML=h;el.hidden=!h;
+  document.getElementById('foot').textContent=(standalone?'Web app':'Safari')+' · archivio '+(ok?'ok':'non disponibile')+' · '+punches.length+' timbrature salvate';
+  if(navigator.storage&&navigator.storage.persist){try{navigator.storage.persist()}catch(e){}}
+}
 window.addEventListener('hashchange',readHash);
-document.addEventListener('visibilitychange',function(){if(!document.hidden){reload();render();checkPending()}});
+document.addEventListener('visibilitychange',function(){if(!document.hidden){reload();render();diag();checkPending()}});
 window.addEventListener('pageshow',function(){reload();render()});
 window.addEventListener('storage',function(){reload();render()});
-save(LS_S,S);fillSettings();readHash();render();checkPending();
+save(LS_S,S);fillSettings();readHash();render();diag();checkPending();
 setInterval(render,20000);
 })();
 
