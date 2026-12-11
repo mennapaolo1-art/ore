@@ -99,6 +99,7 @@ textarea{width:100%;min-height:90px;font:12px ui-monospace,Menlo,monospace;borde
         <span>Mensa minima scalata (min)</span><input id="s_min" inputmode="numeric" placeholder="30">
         <span>Mensa massima (min)</span><input id="s_max" inputmode="numeric" placeholder="90">
         <span>Finestra ingresso mensa</span><input id="s_win" placeholder="12:00-14:00">
+        <span>Caffè/passeggiata dopo mensa: uscite entro (min)</span><input id="s_cof" inputmode="numeric" placeholder="30">
         <span>Mensa prevista (min, vuoto = media)</span><input id="s_lunch" inputmode="numeric" placeholder="auto">
         <span>Entrata tipica (vuoto = media)</span><input id="s_entry" inputmode="numeric" placeholder="auto">
         <span>Ignora doppie timbrature entro (s)</span><input id="s_dd" inputmode="numeric" placeholder="60">
@@ -119,7 +120,7 @@ textarea{width:100%;min-height:90px;font:12px ui-monospace,Menlo,monospace;borde
 "use strict";
 var LS_P='ore.punches.v1', LS_D='ore.days.v1', LS_S='ore.settings.v1', LS_K='ore.kinds.v1';
 var MIN=60000;
-var DEF={std:{1:480,2:480,3:480,4:480,5:420}, minPause:30, maxPause:90, winA:720, winB:840, lunch:null, entry:null, dedupe:60, v:2};
+var DEF={std:{1:480,2:480,3:480,4:480,5:420}, minPause:30, maxPause:90, winA:720, winB:840, coffee:30, lunch:null, entry:null, dedupe:60, v:2};
 var WD=['Dom','Lun','Mar','Mer','Gio','Ven','Sab'];
 
 function load(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
@@ -159,13 +160,14 @@ function classify(p,std){
   for(var i=0;i<p.length;i++){
     if(i%2===0){res.push({kind:'in'});continue}
     work+=(p[i]-p[i-1])/MIN;
-    var t=p[i],ex=kinds[t],last=i===p.length-1,m=minOfDay(t),k,ask=false,auto=false;
-    if(ex){k=ex;if(k==='fine'&&!last)k='pausa'}
+    var t=p[i],ex=kinds[t],last=i===p.length-1,m=minOfDay(t),k,ask=false,auto=false,afterLunch=false;
+    if(ex){k=ex;if(k==='fine'&&!last)k='pausa';if(k==='pausa'&&i>=3&&(res[i-2].kind==='mensa'||res[i-2].afterLunch))afterLunch=true}
     else if(!mensaSeen&&m>=S.winA&&m<S.winB){k='mensa';auto=true}
+    else if(i>=3&&(res[i-2].kind==='mensa'||(res[i-2].kind==='pausa'&&res[i-2].afterLunch))&&(t-p[i-1])/MIN<=S.coffee){k='pausa';auto=true;afterLunch=true}
     else if(mensaSeen&&work>=std-60){k='fine';auto=true}
     else{ask=true;k=last?'fine':'pausa'}
     if(k==='mensa')mensaSeen=true;
-    res.push({kind:k,ask:ask,auto:auto,mensaBefore:mensaSeen&&k!=='mensa'?true:res.some(function(r){return r.kind==='mensa'})});
+    res.push({kind:k,ask:ask,auto:auto,afterLunch:afterLunch});
   }
   return res;
 }
@@ -484,6 +486,7 @@ function fillSettings(){
   document.getElementById('s_lunch').value=S.lunch==null?'':S.lunch;
   document.getElementById('s_entry').value=S.entry==null?'':fmtHM(S.entry);
   document.getElementById('s_dd').value=S.dedupe;
+  document.getElementById('s_cof').value=S.coffee;
 }
 document.getElementById('s_save').onclick=function(){
   var g=function(id){return document.getElementById(id).value.trim()};
@@ -492,7 +495,7 @@ document.getElementById('s_save').onclick=function(){
   if(lg==null||ve==null||isNaN(lg)||isNaN(ve)||isNaN(en)||wa==null||wb==null||isNaN(wa)||isNaN(wb)){toast('Formato non valido (es. 8:00, 12:00-14:00)');return}
   var num=function(id,d){var v=parseInt(g(id),10);return isNaN(v)?d:v};
   S.std={1:lg,2:lg,3:lg,4:lg,5:ve};S.minPause=num('s_min',30);S.maxPause=num('s_max',90);
-  S.winA=wa;S.winB=wb;S.lunch=g('s_lunch')===''?null:num('s_lunch',45);S.entry=en;S.dedupe=num('s_dd',60);
+  S.winA=wa;S.winB=wb;S.lunch=g('s_lunch')===''?null:num('s_lunch',45);S.entry=en;S.dedupe=num('s_dd',60);S.coffee=num('s_cof',30);
   save(LS_S,S);render();toast('Impostazioni salvate · obiettivo '+dur(lg*4+ve));
 };
 document.getElementById('b_exp').onclick=function(){
