@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ore lavoro</title>
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230e1116'/%3E%3Ccircle cx='32' cy='34' r='18' fill='none' stroke='%2334d399' stroke-width='5'/%3E%3Cpath d='M32 22v12l8 5' stroke='%2334d399' stroke-width='5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#f4f5f7; --card:#fff; --ink:#111827; --mute:#6b7280; --line:#e5e7eb;
+  --pos:#059669; --neg:#dc2626; --acc:#2563eb; --chip:#eef2f7;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0e1116; --card:#171b22; --ink:#e8eaee; --mute:#8b93a1; --line:#262c36;
+        --pos:#34d399; --neg:#f87171; --acc:#60a5fa; --chip:#222833;}
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+  -webkit-text-size-adjust:100%}
+main{max-width:520px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 90px)}
+.num{font-variant-numeric:tabular-nums}
+header{display:flex;align-items:center;justify-content:space-between;margin:4px 0 12px}
+header h1{font-size:15px;font-weight:600;margin:0;color:var(--mute);text-align:center;flex:1}
+header button{background:var(--card);border:1px solid var(--line);color:var(--ink);width:40px;height:36px;border-radius:10px;font-size:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
+.label{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);font-weight:600}
+.big{font-size:52px;font-weight:700;letter-spacing:-.02em;line-height:1.05;margin:4px 0 2px}
+.pos{color:var(--pos)} .neg{color:var(--neg)}
+.sub{color:var(--mute);font-size:14px}
+.bar{height:8px;background:var(--chip);border-radius:6px;overflow:hidden;margin:14px 0 6px}
+.bar>i{display:block;height:100%;background:var(--acc);border-radius:6px}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.chip{display:inline-block;font-size:12px;font-weight:600;padding:3px 8px;border-radius:20px;background:var(--chip);color:var(--mute)}
+.chip.on{background:var(--pos);color:#fff}
+.chip.wait{background:#f59e0b;color:#fff}
+.timer{font-size:40px;font-weight:700;letter-spacing:-.02em}
+.exit{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.exit b{font-size:28px}
+.day{border-top:1px solid var(--line);padding:12px 0}
+.day:first-of-type{border-top:0;padding-top:2px}
+.day .head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.day .name{font-weight:600}
+.day .name small{color:var(--mute);font-weight:400}
+.day .p{font-size:13px;color:var(--mute);margin-top:2px}
+.day.today .name{color:var(--acc)}
+.plan{font-size:13px;margin-top:3px}
+.edit{margin-top:10px;padding:10px;background:var(--chip);border-radius:12px;display:none}
+.day.open .edit{display:block}
+.edit .pl{display:flex;justify-content:space-between;align-items:center;padding:5px 0}
+.edit button,.btn{border:0;border-radius:10px;padding:8px 12px;font:inherit;font-size:14px;font-weight:600;background:var(--card);color:var(--ink)}
+.edit .del{color:var(--neg);background:transparent;padding:4px 8px}
+.edit input[type=time]{font:inherit;padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.addrow{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.warn{color:#d97706;font-size:13px}
+#punch{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 16px);
+  border:0;border-radius:30px;padding:14px 26px;font:inherit;font-weight:700;background:var(--acc);color:#fff;
+  box-shadow:0 6px 20px rgba(0,0,0,.25)}
+details summary{cursor:pointer;font-weight:600;list-style:none}
+details summary::-webkit-details-marker{display:none}
+.set{display:grid;grid-template-columns:1fr auto;gap:8px 10px;align-items:center;margin-top:12px;font-size:14px}
+.set input{width:96px;font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-align:right}
+textarea{width:100%;min-height:90px;font:12px ui-monospace,Menlo,monospace;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px;margin-top:8px}
+#ask{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;justify-content:center;z-index:10}
+#ask.show{display:flex}
+#ask .sheet{background:var(--card);width:100%;max-width:520px;border-radius:20px 20px 0 0;padding:20px 16px calc(env(safe-area-inset-bottom) + 16px)}
+#ask h2{font-size:20px;margin:0 0 4px}
+#ask .opt{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:14px;padding:14px;margin-top:10px;font:inherit;font-weight:600}
+#ask .opt small{display:block;font-weight:400;color:var(--mute);margin-top:2px}
+#ask .opt.cancel{color:var(--neg);text-align:center}
+.edit select{font:inherit;font-size:13px;padding:4px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+#toast{position:fixed;left:14px;right:14px;top:calc(env(safe-area-inset-top) + 10px);max-width:490px;margin:0 auto;
+  background:#111827;color:#fff;border-radius:14px;padding:12px 14px;display:none;justify-content:space-between;align-items:center;gap:10px;
+  box-shadow:0 10px 30px rgba(0,0,0,.3);z-index:9}
+#toast.show{display:flex}
+#toast button{background:transparent;border:1px solid #fff5;color:#fff;border-radius:8px;padding:6px 10px;font:inherit;font-size:14px}
+.hint{font-size:12px;color:var(--mute);margin-top:6px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <button id="prev" aria-label="Settimana precedente">‹</button>
+    <h1 id="wlabel"></h1>
+    <button id="next" aria-label="Settimana successiva">›</button>
+  </header>
+  <section id="hero" class="card"></section>
+  <section id="today" class="card" hidden></section>
+  <section id="days" class="card"></section>
+  <section class="card">
+    <details id="settings">
+      <summary>⚙︎ Impostazioni e backup</summary>
+      <div class="set">
+        <span>Ore standard Lun–Gio</span><input id="s_lg" inputmode="numeric" placeholder="8:00">
+        <span>Ore standard Venerdì</span><input id="s_ve" inputmode="numeric" placeholder="7:00">
+        <span>Mensa minima scalata (min)</span><input id="s_min" inputmode="numeric" placeholder="30">
+        <span>Mensa massima (min)</span><input id="s_max" inputmode="numeric" placeholder="90">
+        <span>Finestra ingresso mensa</span><input id="s_win" placeholder="12:00-14:00">
+        <span>Mensa prevista (min, vuoto = media)</span><input id="s_lunch" inputmode="numeric" placeholder="auto">
+        <span>Entrata tipica (vuoto = media)</span><input id="s_entry" inputmode="numeric" placeholder="auto">
+        <span>Ignora doppie timbrature entro (s)</span><input id="s_dd" inputmode="numeric" placeholder="60">
+      </div>
+      <div class="addrow"><button class="btn" id="s_save">Salva impostazioni</button></div>
+      <p class="hint">Backup: copia il testo qui sotto e tienilo da parte. Per ripristinare incolla un backup (o il contenuto di Timbrature.txt) e premi Importa: le timbrature vengono unite, non sovrascritte.</p>
+      <textarea id="bk"></textarea>
+      <div class="addrow"><button class="btn" id="b_exp">Genera backup</button><button class="btn" id="b_imp">Importa</button></div>
+    </details>
+  </section>
+</main>
+<button id="punch">Timbra ora</button>
+<div id="ask"><div class="sheet"><h2 id="askT"></h2><div class="sub" id="askS"></div><div id="askO"></div></div></div>
+<div id="toast"><span id="tmsg"></span><button id="tundo">Annulla</button></div>
+
+<script>
+(function(){
+"use strict";
+var LS_P='ore.punches.v1', LS_D='ore.days.v1', LS_S='ore.settings.v1', LS_K='ore.kinds.v1';
+var MIN=60000;
+var DEF={std:{1:480,2:480,3:480,4:480,5:420}, minPause:30, maxPause:90, winA:720, winB:840, lunch:null, entry:null, dedupe:60, v:2};
+var WD=['Dom','Lun','Mar','Mer','Gio','Ven','Sab'];
+
+function load(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
+function save(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){toast('Attenzione: impossibile salvare sul telefono');return false}}
+
+var punches=[],days={},kinds={};
+function reload(){
+  punches=load(LS_P,[]).filter(function(x){return typeof x==='number'&&isFinite(x)}).sort(function(a,b){return a-b});
+  days=load(LS_D,{}); kinds=load(LS_K,{});
+}
+reload();
+var S=load(LS_S,{});
+if(!S.v){S.minPause=30;} /* impostazioni vecchie: applica le nuove regole */
+S=Object.assign({},DEF,S); S.std=Object.assign({},DEF.std,S.std||{}); S.v=2;
+var viewWeek=null, openDay=null;
+
+/* ---------- utilità tempo ---------- */
+function pad(n){return String(n).padStart(2,'0')}
+function keyOf(t){var d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function dateFromKey(k){var a=k.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])}
+function mondayOf(t){var d=new Date(t);d.setHours(0,0,0,0);d.setDate(d.getDate()-((d.getDay()+6)%7));return d.getTime()}
+function addDays(t,n){var d=new Date(t);d.setDate(d.getDate()+n);return d.getTime()}
+function hm(t){var d=new Date(t);return pad(d.getHours())+':'+pad(d.getMinutes())}
+function minOfDay(t){var d=new Date(t);return d.getHours()*60+d.getMinutes()}
+function atMin(k,m){var d=dateFromKey(k);d.setMinutes(Math.round(m));return d.getTime()}
+function dur(m){m=Math.round(m);var s=m<0?'−':'';m=Math.abs(m);return s+Math.floor(m/60)+'h'+pad(m%60)}
+function delta(m){m=Math.round(m);if(m===0)return '±0';var s=m>0?'+':'−';m=Math.abs(m);return m<60?s+m+' min':s+Math.floor(m/60)+'h'+pad(m%60)}
+function cls(m){m=Math.round(m);return m>0?'pos':m<0?'neg':''}
+function parseHM(s){s=String(s||'').trim();if(!s)return null;var m=s.match(/^(\d{1,2})(?:[:.,h](\d{1,2}))?$/);if(!m)return NaN;return (+m[1])*60+(+(m[2]||0))}
+function fmtHM(m){m=Math.round(m);return Math.floor(m/60)+':'+pad(m%60)}
+
+/* ---------- classificazione timbrature ----------
+   Pari (0,2,4…) = si entra a lavorare. Dispari = si esce, con un tipo:
+   mensa | pausa (passeggiata, si rientra) | fine (uscita definitiva) */
+function classify(p,std){
+  var res=[],mensaSeen=false,work=0;
+  for(var i=0;i<p.length;i++){
+    if(i%2===0){res.push({kind:'in'});continue}
+    work+=(p[i]-p[i-1])/MIN;
+    var t=p[i],ex=kinds[t],last=i===p.length-1,m=minOfDay(t),k,ask=false,auto=false;
+    if(ex){k=ex;if(k==='fine'&&!last)k='pausa'}
+    else if(!mensaSeen&&m>=S.winA&&m<S.winB){k='mensa';auto=true}
+    else if(mensaSeen&&work>=std-60){k='fine';auto=true}
+    else{ask=true;k=last?'fine':'pausa'}
+    if(k==='mensa')mensaSeen=true;
+    res.push({kind:k,ask:ask,auto:auto,mensaBefore:mensaSeen&&k!=='mensa'?true:res.some(function(r){return r.kind==='mensa'})});
+  }
+  return res;
+}
+function labelOf(cl,i){
+  var c=cl[i];
+  if(c.kind==='in'){if(i===0)return 'Entrata';var pk=cl[i-1].kind;return pk==='mensa'?'Uscita mensa':pk==='pausa'?'Rientro dalla pausa':'Entrata'}
+  var L={mensa:'Ingresso mensa',pausa:'Uscita per pausa',fine:'Uscita'}[c.kind];
+  return c.ask?L+' (?)':L;
+}
+
+/* ---------- calcoli ---------- */
+function dayPunches(k){return punches.filter(function(p){return keyOf(p)===k})}
+function rawStd(k){return S.std[dateFromKey(k).getDay()]||0}
+function stdOf(k){
+  /* i giorni prima della prima timbratura in assoluto non contano (inizio uso a metà settimana) */
+  var first=punches.length?keyOf(Math.min(punches[0],Date.now())):keyOf(Date.now());
+  if(k<first&&!(days[k]&&days[k].ferie))return 0;
+  return rawStd(k);
+}
+
+function dayStats(k,now){
+  var p=dayPunches(k),tk=keyOf(now),isToday=k===tk,isPast=k<tk;
+  var ferie=!!(days[k]&&days[k].ferie),std=stdOf(k),cl=classify(p,std||rawStd(k));
+  var work=0,mensa=0,mensaDoneGap=0,pausa=0,open=false,missing=false,mensaDone=false,mensaStart=null,i;
+  for(i=0;i<p.length;i+=2){
+    if(i+1<p.length)work+=p[i+1]-p[i];
+    else if(isToday){work+=Math.max(0,now-p[i]);open=true}
+    else missing=true;
+  }
+  for(i=1;i<p.length;i+=2){
+    var g=(i+1<p.length)?(p[i+1]-p[i])/MIN:(isToday?(now-p[i])/MIN:0);
+    if(cl[i].kind==='mensa'){mensa+=g;if(i+1<p.length){mensaDone=true;mensaDoneGap+=g}else mensaStart=p[i]}
+    else if(cl[i].kind==='pausa')pausa+=g;
+  }
+  work/=MIN;
+  var deducted=0;
+  if(mensaDone&&mensaDoneGap<S.minPause){deducted=S.minPause-mensaDoneGap;work-=deducted}
+  var n=p.length,lastK=n?cl[n-1].kind:null,state;
+  if(ferie)state='ferie';
+  else if(!n)state=isPast?'assente':'vuoto';
+  else if(n%2===1)state=isToday?'lavoro':'incompleto';
+  else state=lastK==='fine'?'chiuso':(isToday?lastK:'chiuso');
+  var closed=ferie||isPast||(isToday&&n>0&&n%2===0&&lastK==='fine');
+  var pending=null;
+  if(isToday&&n%2===0&&n>0&&cl[n-1].ask)pending=p[n-1];
+  return {k:k,p:p,cl:cl,isToday:isToday,isPast:isPast,ferie:ferie,std:std,work:ferie?std:work,
+          mensa:mensa,pausa:pausa,deducted:deducted,open:open,missing:missing,mensaDone:mensaDone,
+          mensaStart:mensaStart,closed:closed,state:state,pending:pending,target:null};
+}
+
+function avgOf(a){return a.length?a.reduce(function(s,x){return s+x},0)/a.length:null}
+function recentDays(now){
+  var from=addDays(mondayOf(now),-14),by={};
+  punches.forEach(function(p){if(p>=from){var k=keyOf(p);(by[k]=by[k]||[]).push(p)}});
+  return by;
+}
+function expLunch(now){
+  if(S.lunch!=null)return Math.max(S.lunch,S.minPause);
+  var by=recentDays(now),v=[];
+  Object.keys(by).forEach(function(k){
+    var p=by[k],cl=classify(p,stdOf(k));
+    for(var i=1;i+1<p.length;i+=2)if(cl[i].kind==='mensa')v.push((p[i+1]-p[i])/MIN);
+  });
+  var a=avgOf(v);return Math.max(a==null?45:a,S.minPause);
+}
+function expEntry(now){
+  if(S.entry!=null)return S.entry;
+  var by=recentDays(now),v=[];
+  Object.keys(by).forEach(function(k){v.push(minOfDay(by[k][0]))});
+  var a=avgOf(v);return a==null?510:a;
+}
+
+function weekCalc(mon,now){
+  var st=[],i;
+  for(i=0;i<7;i++)st.push(dayStats(keyOf(addDays(mon,i)),now));
+  var target=0,total=0,closedBal=0;
+  st.forEach(function(d){target+=d.std;total+=d.work;if(d.closed)closedBal+=d.work-d.std});
+  var rem=st.filter(function(d){return !d.closed&&!d.isPast&&d.std>0&&!d.ferie});
+  var share=rem.length?closedBal/rem.length:0;
+  rem.forEach(function(d){d.target=d.std-share});
+  return {st:st,target:target,total:total,closedBal:closedBal,rem:rem,share:share};
+}
+
+function forecast(d,now,lunch,entry){
+  var tgt=d.target!=null?d.target:d.std,res=tgt-d.work,n=d.p.length,need=d.mensaDone?0:lunch;
+  if(n===0)return {t:atMin(d.k,entry+tgt+lunch),assumed:true,lunch:true};
+  if(d.state==='mensa'){var ret=Math.max(now,d.mensaStart+lunch*MIN);return {t:ret+res*MIN,ret:ret}}
+  if(d.state==='pausa')return {t:now+(res+need)*MIN,walk:true,lunch:!d.mensaDone};
+  if(d.state==='lavoro'){
+    if(res<=0&&d.mensaDone)return {t:now+res*MIN,done:true};
+    return {t:now+(res+need)*MIN,lunch:!d.mensaDone};
+  }
+  return null;
+}
+
+/* ---------- timbrature ---------- */
+var undoFn=null,tTimer=null;
+function toast(msg,undo){
+  var el=document.getElementById('toast');
+  document.getElementById('tmsg').textContent=msg;
+  undoFn=undo||null;document.getElementById('tundo').style.display=undo?'':'none';
+  el.classList.add('show');clearTimeout(tTimer);
+  tTimer=setTimeout(function(){el.classList.remove('show');undoFn=null},undo?7000:3000);
+}
+function removePunch(t){reload();punches=punches.filter(function(p){return p!==t});delete kinds[t];save(LS_P,punches);save(LS_K,kinds)}
+
+function addPunch(t,quiet){
+  reload();t=Math.round(t/1000)*1000;
+  var dd=Math.max((S.dedupe||0)*1000,1000);
+  if(punches.some(function(p){return Math.abs(p-t)<dd})){
+    if(!quiet)toast('Ignorata: c’è già una timbratura entro '+S.dedupe+' s');return false;
+  }
+  punches.push(t);punches.sort(function(a,b){return a-b});save(LS_P,punches);
+  if(!quiet){
+    viewWeek=mondayOf(t);
+    var k=keyOf(t),p=dayPunches(k),cl=classify(p,stdOf(k)),ix=p.indexOf(t);
+    if(cl[ix].ask&&ix===p.length-1){render();askKind(t);return true}
+    toast(labelOf(cl,ix)+' · '+hm(t),function(){removePunch(t);render();toast('Timbratura annullata')});
+  }
+  render();return true;
+}
+
+/* ---------- domanda sul tipo di uscita ---------- */
+var askShownFor=null;
+function askKind(t){
+  var k=keyOf(t),p=dayPunches(k),ix=p.indexOf(t);if(ix<0)return;
+  var cl=classify(p,stdOf(k)),mensaBefore=false;
+  for(var i=1;i<ix;i+=2)if(cl[i].kind==='mensa')mensaBefore=true;
+  askShownFor=t;
+  document.getElementById('askT').textContent='Cos’è il tocco delle '+hm(t)+'?';
+  document.getElementById('askS').textContent=mensaBefore?'Hai già fatto la mensa oggi.':'È fuori dalla finestra mensa '+fmtHM(S.winA)+'–'+fmtHM(S.winB)+'.';
+  var o='';
+  if(!mensaBefore)o+='<button class="opt" data-kind="mensa">🍽 Entro in mensa<small>Pausa pranzo: si scalano almeno '+S.minPause+' min</small></button>';
+  o+='<button class="opt" data-kind="pausa">🚶 Esco dai tornelli per una pausa<small>Passeggiata: rientro e riprendo a lavorare</small></button>';
+  o+='<button class="opt" data-kind="fine">🏁 Esco, fine giornata<small>Chiude la giornata e aggiorna il saldo</small></button>';
+  o+='<button class="opt cancel" data-kind="undo">Annulla questa timbratura</button>';
+  document.getElementById('askO').innerHTML=o;
+  document.getElementById('ask').classList.add('show');
+}
+document.getElementById('ask').addEventListener('click',function(e){
+  var b=e.target.closest('[data-kind]');
+  if(!b){if(e.target.id==='ask')document.getElementById('ask').classList.remove('show');return}
+  var t=askShownFor,kd=b.dataset.kind;
+  document.getElementById('ask').classList.remove('show');
+  if(kd==='undo'){removePunch(t);render();toast('Timbratura annullata');return}
+  reload();kinds[t]=kd;save(LS_K,kinds);render();
+  toast({mensa:'Ingresso mensa',pausa:'Uscita per pausa',fine:'Uscita'}[kd]+' · '+hm(t));
+});
+function checkPending(){
+  var now=Date.now(),d=dayStats(keyOf(now),now);
+  if(d.pending&&now-d.pending<3*3600000&&!document.getElementById('ask').classList.contains('show'))askKind(d.pending);
+}
+
+function readHash(){
+  var h=location.hash.replace(/^#/,'');if(!h)return;
+  var m=h.match(/(?:^|&)p=([^&]*)/);
+  try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
+  if(m){
+    var raw='';try{raw=decodeURIComponent(m[1]).trim()}catch(e){raw=m[1]}
+    var t=NaN;
+    if(/^\d{9,10}$/.test(raw))t=+raw*1000;
+    else if(/^\d{12,13}$/.test(raw))t=+raw;
+    else if(raw&&raw!=='now')t=Date.parse(raw.replace(' ','T'));
+    if(!isFinite(t))t=Date.now();
+    if(t>Date.now()+5*MIN)t=Date.now();
+    addPunch(t);
+  }
+}
+
+/* ---------- render ---------- */
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+
+function render(){
+  var now=Date.now(),curMon=mondayOf(now);
+  if(viewWeek==null)viewWeek=curMon;
+  var W=weekCalc(viewWeek,now),lunch=expLunch(now),entry=expEntry(now);
+  var isCur=viewWeek===curMon,isFut=viewWeek>curMon;
+  var sun=addDays(viewWeek,6),f={day:'numeric',month:'short'};
+  document.getElementById('wlabel').textContent=(isCur?'Questa settimana · ':'')+
+    new Date(viewWeek).toLocaleDateString('it-IT',f)+' – '+new Date(sun).toLocaleDateString('it-IT',f);
+
+  /* riepilogo */
+  var today=W.st.filter(function(d){return d.isToday})[0],h='';
+  var pct=W.target?Math.min(100,W.total/W.target*100):0;
+  if(isFut){h='<div class="label">Settimana futura</div><p class="sub">Obiettivo '+dur(W.target)+'</p>'}
+  else{
+    var allClosed=W.rem.length===0;
+    h+='<div class="label">'+(allClosed?'Saldo finale settimana':'Saldo giorni chiusi')+'</div>';
+    h+='<div class="big num '+cls(W.closedBal)+'">'+delta(W.closedBal)+'</div>';
+    if(isCur&&today&&!today.closed&&today.p.length&&!today.ferie){
+      var ifNow=W.closedBal+today.work-today.std-(today.mensaDone?0:Math.max(0,S.minPause-(today.state==='mensa'?today.mensa:0)));
+      h+='<div class="sub">Se esci adesso: <b class="num '+cls(ifNow)+'">'+delta(ifNow)+'</b></div>';
+    }
+    h+='<div class="bar"><i style="width:'+pct.toFixed(1)+'%"></i></div>';
+    h+='<div class="row sub num"><span>'+dur(W.total)+' su '+dur(W.target)+'</span><span>'+
+       (W.target-W.total>0?'mancano '+dur(W.target-W.total):'obiettivo raggiunto')+'</span></div>';
+    if(W.rem.length&&Math.round(W.closedBal)!==0){
+      var per=Math.abs(W.share),nn=W.rem.length;
+      h+='<p class="sub" style="margin:10px 0 0">'+(W.closedBal>0
+        ?'Puoi lavorare <b>'+delta(per).replace('+','')+' in meno</b> al giorno'
+        :'Devi recuperare <b>'+delta(per).replace('+','')+' in più</b> al giorno')+
+        ' sui '+nn+' giorn'+(nn===1?'o':'i')+' rimast'+(nn===1?'o':'i')+'.</p>';
+    }
+  }
+  document.getElementById('hero').innerHTML=h;
+
+  /* oggi */
+  var tEl=document.getElementById('today');
+  if(isCur&&today&&(today.std>0||today.p.length)&&!today.ferie){
+    var chip={lavoro:'<span class="chip on">● Al lavoro</span>',mensa:'<span class="chip wait">In mensa</span>',
+      pausa:'<span class="chip wait">In pausa</span>',chiuso:'<span class="chip">Giornata chiusa</span>',
+      vuoto:'<span class="chip">Non ancora timbrato</span>'}[today.state]||'';
+    var t='<div class="row"><div class="label">Oggi</div>'+chip+'</div>';
+    t+='<div class="timer num">'+dur(today.work)+'</div>';
+    var bits=[];
+    if(today.mensa>0)bits.push('mensa '+Math.round(today.mensa)+' min'+(today.state==='mensa'?' (in corso)':''));
+    if(today.pausa>0)bits.push('pause '+Math.round(today.pausa)+' min'+(today.state==='pausa'?' (in corso)':''));
+    if(today.deducted>0)bits.push('scalati '+Math.round(today.deducted)+' min per arrivare a '+S.minPause+' di mensa');
+    if(bits.length)t+='<div class="sub">'+bits.join(' · ')+'</div>';
+    if(today.state==='mensa'&&today.mensa>S.maxPause)t+='<div class="warn">Mensa oltre '+fmtHM(S.maxPause)+'</div>';
+    if(!today.closed){
+      var fc=forecast(today,now,lunch,entry),tg=today.target!=null?today.target:today.std;
+      if(fc){
+        t+='<div class="exit"><div class="label">'+(fc.done?'Obiettivo di oggi raggiunto alle':'Uscita indicativa')+'</div>'+
+           '<div class="row"><b class="num">'+hm(fc.t)+'</b><span class="sub num">obiettivo oggi '+dur(tg)+'</span></div>';
+        var notes=[];
+        if(fc.assumed)notes.push('se entri alle '+fmtHM(entry));
+        if(fc.ret)notes.push('se rientri dalla mensa alle '+hm(fc.ret));
+        if(fc.walk)notes.push('si sposta in avanti finché sei in pausa');
+        if(fc.lunch)notes.push('con '+Math.round(lunch)+' min di mensa');
+        if(today.mensaDone&&!fc.done)notes.push('calcolata dal tuo rientro reale');
+        if(notes.length)t+='<div class="hint">'+notes.join(', ')+'</div>';
+        t+='</div>';
+      }
+    }else{
+      var dlt=today.work-today.std;
+      t+='<div class="sub">Rispetto a '+dur(today.std)+': <b class="'+cls(dlt)+'">'+delta(dlt)+'</b></div>';
+    }
+    tEl.innerHTML=t;tEl.hidden=false;
+  }else tEl.hidden=true;
+
+  /* giorni */
+  var out='<div class="label" style="margin-bottom:8px">Dettaglio e piano · tocca un giorno per modificarlo</div>';
+  W.st.forEach(function(d,i){
+    if(i>=5&&!d.p.length&&!d.ferie)return;
+    var dt=dateFromKey(d.k),right='',line='',plan='';
+    if(d.p.length){
+      var segs=[];
+      for(var j=0;j<d.p.length;j+=2)segs.push(hm(d.p[j])+'–'+(d.p[j+1]?hm(d.p[j+1]):(d.isToday?'ora':'?')));
+      line=segs.join(' · ');
+    }
+    if(d.ferie){right='<span class="chip">Ferie/assenza</span>';line='accreditate '+dur(d.std)}
+    else if(d.closed&&(d.p.length||d.std))right='<span class="num">'+dur(d.work)+'</span> <span class="num '+cls(d.work-d.std)+'" style="font-weight:600">'+delta(d.work-d.std)+'</span>';
+    else if(d.isToday&&d.p.length)right='<span class="num">'+dur(d.work)+'</span>';
+    if(d.target!=null&&!d.isToday){
+      plan='<div class="plan num">Obiettivo <b>'+dur(d.target)+'</b> · uscita ≈ <b>'+hm(atMin(d.k,entry+d.target+lunch))+'</b> <span class="sub">(entrata '+fmtHM(entry)+')</span></div>';
+    }else if(d.target!=null)plan='<div class="plan num">Obiettivo oggi <b>'+dur(d.target)+'</b></div>';
+    var warn='';
+    if(d.missing)warn='<div class="warn">Manca una timbratura: aggiungila, il tratto aperto non è conteggiato.</div>';
+    if(d.std===0&&d.isPast&&!d.p.length&&i<5){line='prima dell’inizio del conteggio';}
+    if(d.state==='assente'&&d.std>0)warn='<div class="warn">Nessuna timbratura: se eri in ferie segna il giorno.</div>';
+
+    var ed='<div class="edit">';
+    d.p.forEach(function(p,ix){
+      ed+='<div class="pl"><span class="num"><b>'+hm(p)+'</b> ';
+      if(ix%2===1){
+        var kd=d.cl[ix].kind;
+        ed+='<select data-kindsel="'+p+'">'+[['mensa','Ingresso mensa'],['pausa','Uscita per pausa'],['fine','Uscita']].map(function(o){
+          return '<option value="'+o[0]+'"'+(o[0]===kd?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select>';
+      }else ed+=labelOf(d.cl,ix);
+      ed+='</span><button class="del" data-del="'+p+'">Elimina</button></div>';
+    });
+    ed+='<div class="addrow"><input type="time" data-time="'+d.k+'"><button data-add="'+d.k+'">Aggiungi</button></div>';
+    ed+='<label class="addrow" style="font-size:14px"><input type="checkbox" data-ferie="'+d.k+'"'+(d.ferie?' checked':'')+'> Ferie / permesso (accredita '+dur(rawStd(d.k))+')</label>';
+    ed+='</div>';
+    out+='<div class="day'+(d.isToday?' today':'')+(openDay===d.k?' open':'')+'" data-k="'+d.k+'">'+
+      '<div class="head"><span class="name">'+WD[dt.getDay()]+' <small>'+dt.getDate()+'</small></span><span>'+right+'</span></div>'+
+      (line?'<div class="p num">'+esc(line)+'</div>':'')+plan+warn+ed+'</div>';
+  });
+  document.getElementById('days').innerHTML=out;
+}
+
+/* ---------- eventi ---------- */
+var daysEl=document.getElementById('days');
+daysEl.addEventListener('click',function(e){
+  var el=e.target;
+  if(el.dataset.del){var t=+el.dataset.del;if(confirm('Eliminare la timbratura delle '+hm(t)+'?')){removePunch(t);render()}return}
+  if(el.dataset.add){
+    var k=el.dataset.add,inp=document.querySelector('input[data-time="'+k+'"]'),m=parseHM(inp&&inp.value);
+    if(m==null||isNaN(m)){toast('Scegli un orario');return}
+    addPunch(atMin(k,m),true);toast('Aggiunta '+fmtHM(m));return;
+  }
+  if(el.closest('.edit'))return;
+  var day=el.closest('.day');if(!day)return;
+  openDay=openDay===day.dataset.k?null:day.dataset.k;render();
+});
+daysEl.addEventListener('change',function(e){
+  var el=e.target;
+  if(el.dataset.kindsel){reload();kinds[+el.dataset.kindsel]=el.value;save(LS_K,kinds);render();return}
+  var k=el.dataset.ferie;if(!k)return;
+  reload();if(el.checked)days[k]={ferie:true};else delete days[k];
+  save(LS_D,days);render();
+});
+document.getElementById('prev').onclick=function(){viewWeek=addDays(viewWeek,-7);openDay=null;render()};
+document.getElementById('next').onclick=function(){viewWeek=addDays(viewWeek,7);openDay=null;render()};
+document.getElementById('wlabel').onclick=function(){viewWeek=mondayOf(Date.now());render()};
+document.getElementById('punch').onclick=function(){addPunch(Date.now())};
+document.getElementById('tundo').onclick=function(){var f=undoFn;undoFn=null;document.getElementById('toast').classList.remove('show');if(f)f()};
+
+function fillSettings(){
+  document.getElementById('s_lg').value=fmtHM(S.std[1]);
+  document.getElementById('s_ve').value=fmtHM(S.std[5]);
+  document.getElementById('s_min').value=S.minPause;
+  document.getElementById('s_max').value=S.maxPause;
+  document.getElementById('s_win').value=fmtHM(S.winA)+'-'+fmtHM(S.winB);
+  document.getElementById('s_lunch').value=S.lunch==null?'':S.lunch;
+  document.getElementById('s_entry').value=S.entry==null?'':fmtHM(S.entry);
+  document.getElementById('s_dd').value=S.dedupe;
+}
+document.getElementById('s_save').onclick=function(){
+  var g=function(id){return document.getElementById(id).value.trim()};
+  var lg=parseHM(g('s_lg')),ve=parseHM(g('s_ve')),en=parseHM(g('s_entry'));
+  var w=g('s_win').split(/\s*[-–]\s*/),wa=parseHM(w[0]),wb=parseHM(w[1]);
+  if(lg==null||ve==null||isNaN(lg)||isNaN(ve)||isNaN(en)||wa==null||wb==null||isNaN(wa)||isNaN(wb)){toast('Formato non valido (es. 8:00, 12:00-14:00)');return}
+  var num=function(id,d){var v=parseInt(g(id),10);return isNaN(v)?d:v};
+  S.std={1:lg,2:lg,3:lg,4:lg,5:ve};S.minPause=num('s_min',30);S.maxPause=num('s_max',90);
+  S.winA=wa;S.winB=wb;S.lunch=g('s_lunch')===''?null:num('s_lunch',45);S.entry=en;S.dedupe=num('s_dd',60);
+  save(LS_S,S);render();toast('Impostazioni salvate · obiettivo '+dur(lg*4+ve));
+};
+document.getElementById('b_exp').onclick=function(){
+  reload();
+  var k2={};Object.keys(kinds).forEach(function(k){k2[new Date(+k).toISOString()]=kinds[k]});
+  document.getElementById('bk').value=JSON.stringify({v:2,punches:punches.map(function(p){return new Date(p).toISOString()}),kinds:k2,days:days,settings:S});
+  document.getElementById('bk').select();
+};
+document.getElementById('b_imp').onclick=function(){
+  var txt=document.getElementById('bk').value.trim();if(!txt)return;reload();
+  var list=[],data=null;
+  try{data=JSON.parse(txt)}catch(e){}
+  if(data&&data.punches){list=data.punches;if(data.days)Object.assign(days,data.days);
+    if(data.kinds)Object.keys(data.kinds).forEach(function(k){var t=Date.parse(k);if(isFinite(t))kinds[Math.round(t/1000)*1000]=data.kinds[k]});
+    save(LS_K,kinds)}
+  else list=txt.split(/[\r\n,;]+/);
+  var n=0;
+  list.forEach(function(s){
+    s=String(s).trim();if(!s)return;
+    var t=/^\d{12,13}$/.test(s)?+s:/^\d{9,10}$/.test(s)?+s*1000:Date.parse(s.replace(' ','T'));
+    if(isFinite(t)&&addPunch(t,true))n++;
+  });
+  save(LS_D,days);render();toast('Importate '+n+' timbrature');
+};
+
+window.addEventListener('hashchange',readHash);
+document.addEventListener('visibilitychange',function(){if(!document.hidden){reload();render();checkPending()}});
+window.addEventListener('pageshow',function(){reload();render()});
+window.addEventListener('storage',function(){reload();render()});
+save(LS_S,S);fillSettings();readHash();render();checkPending();
+setInterval(render,20000);
+})();
+
+</script>
+</body>
+</html>
