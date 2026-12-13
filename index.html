@@ -315,9 +315,11 @@ function weekCalc(mon,now){
   var target=0,total=0,closedBal=0;
   st.forEach(function(d){target+=d.std;total+=d.work;if(d.closed)closedBal+=d.work-d.std});
   var rem=st.filter(function(d){return !d.closed&&!d.isPast&&d.std>0&&!d.ferie});
-  var share=rem.length?closedBal/rem.length:0;
-  rem.forEach(function(d){d.target=d.std-share});
-  return {st:st,target:target,total:total,closedBal:closedBal,rem:rem,share:share};
+  /* 8h (orario standard) nei giorni che restano; tutto lo scarto va sull'ultimo giorno per chiudere le ore della settimana */
+  rem.forEach(function(d){d.target=d.std});
+  var last=rem.length?rem[rem.length-1]:null;
+  if(last){last.target=Math.max(0,last.std-closedBal);last.isLast=true}
+  return {st:st,target:target,total:total,closedBal:closedBal,rem:rem,last:last};
 }
 function forecast(d,now,lunch,entry){
   var tgt=d.target!=null?d.target:d.std,res=tgt-d.work,n=d.p.length,need=d.mensaDone?0:lunch;
@@ -559,12 +561,14 @@ function render(){
     h+='<div class="bar"><i style="width:'+pct.toFixed(1)+'%"></i></div>';
     h+='<div class="row sub num"><span>'+dur(W.total)+' su '+dur(W.target)+'</span><span>'+
        (W.target-W.total>0?'mancano '+dur(W.target-W.total):'obiettivo raggiunto')+'</span></div>';
-    if(W.rem.length&&Math.round(W.closedBal)!==0){
-      var per=Math.abs(W.share),nn=W.rem.length;
-      h+='<p class="sub" style="margin:10px 0 0">'+(W.closedBal>0
-        ?'Puoi lavorare <b>'+delta(per).replace('+','')+' in meno</b> al giorno'
-        :'Devi recuperare <b>'+delta(per).replace('+','')+' in più</b> al giorno')+
-        ' sui '+nn+' giorn'+(nn===1?'o':'i')+' rimast'+(nn===1?'o':'i')+'.</p>';
+    if(W.last){
+      var L=W.last,ld=dateFromKey(L.k),diff=L.target-L.std;
+      h+='<p class="sub" style="margin:10px 0 0">'+(L.isToday?'Oggi è l’ultimo giorno':'Ultimo giorno, <b>'+WD[ld.getDay()]+' '+ld.getDate()+'</b>')+
+        ': per chiudere le '+dur(W.target)+' servono <b>'+dur(L.target)+'</b>'+
+        (Math.round(diff)!==0?' ('+delta(diff).replace('+','')+(diff>0?' in più':' in meno')+' rispetto a '+dur(L.std)+')':'')+
+        (W.rem.length>1?'. Negli altri giorni calcolo 8 ore.':'.')+'</p>';
+      if(L.target>570)h+='<div class="warn" style="margin-top:6px">Più di 9h30 nell’ultimo giorno: conviene recuperare un po’ nei giorni prima.</div>';
+      if(L.target===0&&!L.closed)h+='<div class="sub" style="margin-top:6px"><b>Hai già raggiunto le ore della settimana.</b></div>';
     }
   }
   document.getElementById('hero').innerHTML=h;
@@ -617,8 +621,9 @@ function render(){
     if(d.ferie){right='<span class="chip">Ferie/assenza</span>';line='accreditate '+dur(d.std)}
     else if(d.closed&&(d.p.length||d.std))right='<span class="num">'+dur(d.work)+'</span> <span class="num '+cls(d.work-d.std)+'" style="font-weight:600">'+delta(d.work-d.std)+'</span>';
     else if(d.isToday&&d.p.length)right='<span class="num">'+dur(d.work)+'</span>';
-    if(d.target!=null&&!d.isToday)plan='<div class="plan num">Obiettivo <b>'+dur(d.target)+'</b> · uscita ≈ <b>'+hm(atMin(d.k,entry+d.target+lunch))+'</b> <span class="sub">(entrata '+fmtHM(entry)+')</span></div>';
-    else if(d.target!=null)plan='<div class="plan num">Obiettivo oggi <b>'+dur(d.target)+'</b></div>';
+    var lastTag=d.isLast?' <span class="chip">ultimo giorno</span>':'';
+    if(d.target!=null&&!d.isToday)plan='<div class="plan num">Obiettivo <b>'+dur(d.target)+'</b> · uscita ≈ <b>'+hm(atMin(d.k,entry+d.target+(d.target>0?lunch:0)))+'</b> <span class="sub">(entrata '+fmtHM(entry)+')</span>'+lastTag+'</div>';
+    else if(d.target!=null)plan='<div class="plan num">Obiettivo oggi <b>'+dur(d.target)+'</b>'+lastTag+'</div>';
     var warn='';
     if(d.std===0&&d.isPast&&!d.p.length&&i<5)line='prima dell’inizio del conteggio';
     if(d.missing)warn='<div class="warn">Manca una timbratura: aggiungila, il tratto aperto non è conteggiato.</div>';
