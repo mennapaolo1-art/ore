@@ -76,7 +76,21 @@ textarea{width:100%;min-height:90px;font:12px ui-monospace,Menlo,monospace;borde
 #toast.show{display:flex}
 #toast button{background:transparent;border:1px solid #fff5;color:#fff;border-radius:8px;padding:6px 10px;font:inherit;font-size:14px}
 .hint{font-size:12px;color:var(--mute);margin-top:6px}
+.cloud{display:flex;align-items:center;gap:8px;justify-content:center;font-size:12px;color:var(--mute);margin:-4px 0 10px}
+.cloud i{width:8px;height:8px;border-radius:50%;background:var(--mute);display:inline-block}
+.cloud.ok i{background:var(--pos)} .cloud.err i{background:var(--neg)} .cloud.busy i{background:#f59e0b}
+.setup{border-color:var(--acc)}
+.setup ol{padding-left:20px;margin:8px 0 0}
+.setup li{margin:8px 0}
+.field{width:100%;font:14px ui-monospace,Menlo,monospace;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.btn.pri{background:var(--acc);color:#fff}
+a.btn{display:inline-block;text-decoration:none}
+.copyrow{display:flex;gap:8px;align-items:center;margin-top:6px}
+.copyrow code{flex:1;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hist{display:flex;justify-content:space-between;padding:9px 0;border-top:1px solid var(--line);font-size:14px}
+.hist:first-of-type{border-top:0}
 </style>
+<link rel="apple-touch-icon" href="icon.png">
 </head>
 <body>
 <main>
@@ -85,14 +99,15 @@ textarea{width:100%;min-height:90px;font:12px ui-monospace,Menlo,monospace;borde
     <h1 id="wlabel"></h1>
     <button id="next" aria-label="Settimana successiva">›</button>
   </header>
-  <section id="diag" class="card" hidden style="border-color:#f59e0b"></section>
+  <div id="cloud" class="cloud"><i></i><span id="cloudT">Solo su questo telefono</span></div>
+  <section id="setup" class="card setup" hidden></section>
   <section id="hero" class="card"></section>
   <section id="today" class="card" hidden></section>
   <section id="days" class="card"></section>
-  <p class="hint" id="foot" style="text-align:center"></p>
+  <section id="hist" class="card"></section>
   <section class="card">
     <details id="settings">
-      <summary>⚙︎ Impostazioni e backup</summary>
+      <summary>⚙︎ Impostazioni, comando e backup</summary>
       <div class="set">
         <span>Ore standard Lun–Gio</span><input id="s_lg" inputmode="numeric" placeholder="8:00">
         <span>Ore standard Venerdì</span><input id="s_ve" inputmode="numeric" placeholder="7:00">
@@ -105,39 +120,85 @@ textarea{width:100%;min-height:90px;font:12px ui-monospace,Menlo,monospace;borde
         <span>Ignora doppie timbrature entro (s)</span><input id="s_dd" inputmode="numeric" placeholder="60">
       </div>
       <div class="addrow"><button class="btn" id="s_save">Salva impostazioni</button></div>
-      <p class="hint">Backup: copia il testo qui sotto e tienilo da parte. Per ripristinare incolla un backup (o il contenuto di Timbrature.txt) e premi Importa: le timbrature vengono unite, non sovrascritte.</p>
+      <div id="sc"></div>
+      <p class="hint">Backup manuale (di solito non serve: i dati sono già salvati online). Incollando un backup e premendo Importa le timbrature vengono unite, non sovrascritte.</p>
       <textarea id="bk"></textarea>
-      <div class="addrow"><button class="btn" id="b_exp">Genera backup</button><button class="btn" id="b_imp">Importa</button></div>
+      <div class="addrow"><button class="btn" id="b_exp">Genera backup</button><button class="btn" id="b_imp">Importa</button><button class="btn" id="b_sync">Sincronizza ora</button></div>
+      <p class="hint" id="foot"></p>
     </details>
   </section>
 </main>
 <button id="punch">Timbra ora</button>
 <div id="ask"><div class="sheet"><h2 id="askT"></h2><div class="sub" id="askS"></div><div id="askO"></div></div></div>
 <div id="toast"><span id="tmsg"></span><button id="tundo">Annulla</button></div>
-
 <script>
 (function(){
 "use strict";
-var LS_P='ore.punches.v1', LS_D='ore.days.v1', LS_S='ore.settings.v1', LS_K='ore.kinds.v1';
-var MIN=60000;
-var DEF={std:{1:480,2:480,3:480,4:480,5:420}, minPause:30, maxPause:90, winA:720, winB:840, coffee:30, lunch:null, entry:null, dedupe:60, v:2};
+/* ============ costanti ============ */
+var LS_STATE='ore.state.v3', LS_CFG='ore.cfg.v1';
+var API='https://api.github.com', FILE='ore-dati.json', DESC='Ore lavoro – dati (non cancellare)';
+var MIN=60000, SITE='https://mennapaolo1-art.github.io/ore/';
+var DEF={std:{1:480,2:480,3:480,4:480,5:420}, minPause:30, maxPause:90, winA:720, winB:840, coffee:30,
+         lunch:null, entry:null, dedupe:60};
 var WD=['Dom','Lun','Mar','Mer','Gio','Ven','Sab'];
 
 function load(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
-function save(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){toast('Attenzione: impossibile salvare sul telefono');return false}}
+function store(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
+function isNum(x){return typeof x==='number'&&isFinite(x)}
+function sec(t){return Math.round(t/1000)*1000}
+function uniqSorted(a){var o={},r=[];a.forEach(function(x){if(isNum(x)){x=sec(x);if(!o[x]){o[x]=1;r.push(x)}}});return r.sort(function(a,b){return a-b})}
 
-var punches=[],days={},kinds={};
-function reload(){
-  punches=load(LS_P,[]).filter(function(x){return typeof x==='number'&&isFinite(x)}).sort(function(a,b){return a-b});
-  days=load(LS_D,{}); kinds=load(LS_K,{});
+/* ============ stato (cache locale + file online) ============
+   punches: tutte le timbrature (anche quelle arrivate dal comando)
+   deleted: timbrature cancellate (non tornano più)
+   kinds/days/settings: con data di modifica u, vince la più recente */
+function emptyState(){return {punches:[],deleted:[],kinds:{},days:{},settings:null,ccount:0}}
+function normState(s){
+  var o=emptyState(); s=s||{};
+  o.punches=uniqSorted(s.punches||[]); o.deleted=uniqSorted(s.deleted||[]);
+  Object.keys(s.kinds||{}).forEach(function(k){var v=s.kinds[k];if(v&&v.k)o.kinds[sec(+k)]={k:v.k,u:+v.u||0}});
+  Object.keys(s.days||{}).forEach(function(k){var v=s.days[k];if(v)o.days[k]={ferie:!!v.ferie,u:+v.u||0}});
+  o.settings=s.settings||null; o.ccount=+s.ccount||0;
+  return o;
 }
-reload();
-var S=load(LS_S,{});
-if(!S.v){S.minPause=30;} /* impostazioni vecchie: applica le nuove regole */
-S=Object.assign({},DEF,S); S.std=Object.assign({},DEF.std,S.std||{}); S.v=2;
-var viewWeek=null, openDay=null;
+function migrate(){
+  var s=emptyState();
+  s.punches=(load('ore.punches.v1',[])||[]).filter(isNum);
+  var k=load('ore.kinds.v1',{})||{}; Object.keys(k).forEach(function(t){s.kinds[t]={k:k[t],u:1}});
+  var d=load('ore.days.v1',{})||{}; Object.keys(d).forEach(function(x){if(d[x]&&d[x].ferie)s.days[x]={ferie:true,u:1}});
+  var st=load('ore.settings.v1',null); if(st){if(!st.v)st.minPause=30;st.u=1;s.settings=st}
+  return s;
+}
+function loadState(){var s=load(LS_STATE,null);return normState(s||migrate())}
+function saveState(s){if(!store(LS_STATE,s))toast('Attenzione: il telefono non permette di salvare')}
+function merge(a,b){
+  b=normState(b);
+  a.punches=uniqSorted(a.punches.concat(b.punches));
+  a.deleted=uniqSorted(a.deleted.concat(b.deleted));
+  Object.keys(b.kinds).forEach(function(k){if(!a.kinds[k]||b.kinds[k].u>a.kinds[k].u)a.kinds[k]=b.kinds[k]});
+  Object.keys(b.days).forEach(function(k){if(!a.days[k]||b.days[k].u>a.days[k].u)a.days[k]=b.days[k]});
+  if(b.settings&&(!a.settings||(+b.settings.u||0)>(+a.settings.u||0)))a.settings=b.settings;
+  a.ccount=Math.max(a.ccount,b.ccount);
+  return a;
+}
+function fileOf(s){return {v:3,app:SITE,punches:s.punches,deleted:s.deleted,kinds:s.kinds,days:s.days,settings:s.settings,ccount:s.ccount}}
 
-/* ---------- utilità tempo ---------- */
+/* viste derivate usate dai calcoli */
+var punches=[],kinds={},days={},S=null,rawPunches=[];
+function settingsFrom(x){var o=Object.assign({},DEF,x||{});o.std=Object.assign({},DEF.std,(x&&x.std)||{});return o}
+function derive(){
+  var st=loadState(),del={};
+  st.deleted.forEach(function(t){del[t]=1});
+  S=settingsFrom(st.settings);
+  rawPunches=st.punches.filter(function(t){return !del[t]});
+  var win=Math.max(S.dedupe||0,1)*1000; punches=[];
+  rawPunches.forEach(function(t){if(!punches.length||t-punches[punches.length-1]>=win)punches.push(t)});
+  kinds={};Object.keys(st.kinds).forEach(function(k){kinds[k]=st.kinds[k].k});
+  days={};Object.keys(st.days).forEach(function(k){if(st.days[k].ferie)days[k]={ferie:true}});
+}
+function mutate(fn){var st=loadState();fn(st);saveState(st);derive();render();scheduleSync(300)}
+
+/* ============ utilità tempo ============ */
 function pad(n){return String(n).padStart(2,'0')}
 function keyOf(t){var d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
 function dateFromKey(k){var a=k.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])}
@@ -151,23 +212,36 @@ function delta(m){m=Math.round(m);if(m===0)return '±0';var s=m>0?'+':'−';m=Ma
 function cls(m){m=Math.round(m);return m>0?'pos':m<0?'neg':''}
 function parseHM(s){s=String(s||'').trim();if(!s)return null;var m=s.match(/^(\d{1,2})(?:[:.,h](\d{1,2}))?$/);if(!m)return NaN;return (+m[1])*60+(+(m[2]||0))}
 function fmtHM(m){m=Math.round(m);return Math.floor(m/60)+':'+pad(m%60)}
+function parseTime(raw){
+  raw=String(raw||'').trim();
+  if(/^\d{9,10}$/.test(raw))return +raw*1000;
+  if(/^\d{12,13}$/.test(raw))return +raw;
+  if(!raw||raw==='now')return NaN;
+  var t=Date.parse(raw.replace(' ','T'));
+  if(isFinite(t))return t;
+  /* formati "11/12/26, 08:31" o "11 dic 2026 alle 08:31" */
+  var m=raw.match(/(\d{1,2})[\/.\- ](\d{1,2}|[a-z]{3})[a-z]*[\/.\- ,]+(\d{2,4})\D+(\d{1,2})[:.](\d{2})(?::(\d{2}))?/i);
+  if(m){var mo=isNaN(+m[2])?['gen','feb','mar','apr','mag','giu','lug','ago','set','ott','nov','dic'].indexOf(m[2].toLowerCase().slice(0,3)):(+m[2]-1);
+    var y=+m[3];if(y<100)y+=2000;if(mo>=0)return new Date(y,mo,+m[1],+m[4],+m[5],+(m[6]||0)).getTime()}
+  return NaN;
+}
 
-/* ---------- classificazione timbrature ----------
-   Pari (0,2,4…) = si entra a lavorare. Dispari = si esce, con un tipo:
-   mensa | pausa (passeggiata, si rientra) | fine (uscita definitiva) */
+/* ============ classificazione timbrature ============
+   pari = si entra a lavorare; dispari = si esce: mensa | pausa | fine */
 function classify(p,std){
   var res=[],mensaSeen=false,work=0;
   for(var i=0;i<p.length;i++){
     if(i%2===0){res.push({kind:'in'});continue}
     work+=(p[i]-p[i-1])/MIN;
-    var t=p[i],ex=kinds[t],last=i===p.length-1,m=minOfDay(t),k,ask=false,auto=false,afterLunch=false;
-    if(ex){k=ex;if(k==='fine'&&!last)k='pausa';if(k==='pausa'&&i>=3&&(res[i-2].kind==='mensa'||res[i-2].afterLunch))afterLunch=true}
-    else if(!mensaSeen&&m>=S.winA&&m<S.winB){k='mensa';auto=true}
-    else if(i>=3&&(res[i-2].kind==='mensa'||(res[i-2].kind==='pausa'&&res[i-2].afterLunch))&&(t-p[i-1])/MIN<=S.coffee){k='pausa';auto=true;afterLunch=true}
-    else if(mensaSeen&&work>=std-60){k='fine';auto=true}
+    var t=p[i],ex=kinds[t],last=i===p.length-1,m=minOfDay(t),k,ask=false,afterLunch=false;
+    var prevOut=i>=3?res[i-2]:null,fromLunch=prevOut&&(prevOut.kind==='mensa'||prevOut.afterLunch);
+    if(ex){k=ex;if(k==='fine'&&!last)k='pausa';if(k==='pausa'&&fromLunch)afterLunch=true}
+    else if(!mensaSeen&&m>=S.winA&&m<S.winB)k='mensa';
+    else if(fromLunch&&(t-p[i-1])/MIN<=S.coffee){k='pausa';afterLunch=true}
+    else if(mensaSeen&&work>=std-60)k='fine';
     else{ask=true;k=last?'fine':'pausa'}
     if(k==='mensa')mensaSeen=true;
-    res.push({kind:k,ask:ask,auto:auto,afterLunch:afterLunch});
+    res.push({kind:k,ask:ask,afterLunch:afterLunch});
   }
   return res;
 }
@@ -178,20 +252,18 @@ function labelOf(cl,i){
   return c.ask?L+' (?)':L;
 }
 
-/* ---------- calcoli ---------- */
+/* ============ calcoli ============ */
 function dayPunches(k){return punches.filter(function(p){return keyOf(p)===k})}
 function rawStd(k){return S.std[dateFromKey(k).getDay()]||0}
 function stdOf(k){
-  /* i giorni prima della prima timbratura in assoluto non contano (inizio uso a metà settimana) */
   var first=punches.length?keyOf(Math.min(punches[0],Date.now())):keyOf(Date.now());
   if(k<first&&!(days[k]&&days[k].ferie))return 0;
   return rawStd(k);
 }
-
 function dayStats(k,now){
   var p=dayPunches(k),tk=keyOf(now),isToday=k===tk,isPast=k<tk;
   var ferie=!!(days[k]&&days[k].ferie),std=stdOf(k),cl=classify(p,std||rawStd(k));
-  var work=0,mensa=0,mensaDoneGap=0,pausa=0,open=false,missing=false,mensaDone=false,mensaStart=null,i;
+  var work=0,mensa=0,mensaGap=0,pausa=0,open=false,missing=false,mensaDone=false,mensaStart=null,i;
   for(i=0;i<p.length;i+=2){
     if(i+1<p.length)work+=p[i+1]-p[i];
     else if(isToday){work+=Math.max(0,now-p[i]);open=true}
@@ -199,36 +271,34 @@ function dayStats(k,now){
   }
   for(i=1;i<p.length;i+=2){
     var g=(i+1<p.length)?(p[i+1]-p[i])/MIN:(isToday?(now-p[i])/MIN:0);
-    if(cl[i].kind==='mensa'){mensa+=g;if(i+1<p.length){mensaDone=true;mensaDoneGap+=g}else mensaStart=p[i]}
+    if(cl[i].kind==='mensa'){mensa+=g;if(i+1<p.length){mensaDone=true;mensaGap+=g}else mensaStart=p[i]}
     else if(cl[i].kind==='pausa')pausa+=g;
   }
   work/=MIN;
   var deducted=0;
-  if(mensaDone&&mensaDoneGap<S.minPause){deducted=S.minPause-mensaDoneGap;work-=deducted}
+  if(mensaDone&&mensaGap<S.minPause){deducted=S.minPause-mensaGap;work-=deducted}
   var n=p.length,lastK=n?cl[n-1].kind:null,state;
   if(ferie)state='ferie';
   else if(!n)state=isPast?'assente':'vuoto';
   else if(n%2===1)state=isToday?'lavoro':'incompleto';
   else state=lastK==='fine'?'chiuso':(isToday?lastK:'chiuso');
   var closed=ferie||isPast||(isToday&&n>0&&n%2===0&&lastK==='fine');
-  var pending=null;
-  if(isToday&&n%2===0&&n>0&&cl[n-1].ask)pending=p[n-1];
+  var pending=(isToday&&n%2===0&&n>0&&cl[n-1].ask)?p[n-1]:null;
   return {k:k,p:p,cl:cl,isToday:isToday,isPast:isPast,ferie:ferie,std:std,work:ferie?std:work,
           mensa:mensa,pausa:pausa,deducted:deducted,open:open,missing:missing,mensaDone:mensaDone,
           mensaStart:mensaStart,closed:closed,state:state,pending:pending,target:null};
 }
-
 function avgOf(a){return a.length?a.reduce(function(s,x){return s+x},0)/a.length:null}
 function recentDays(now){
   var from=addDays(mondayOf(now),-14),by={};
-  punches.forEach(function(p){if(p>=from){var k=keyOf(p);(by[k]=by[k]||[]).push(p)}});
+  punches.forEach(function(p){if(p>=from&&p<now){var k=keyOf(p);(by[k]=by[k]||[]).push(p)}});
   return by;
 }
 function expLunch(now){
   if(S.lunch!=null)return Math.max(S.lunch,S.minPause);
   var by=recentDays(now),v=[];
   Object.keys(by).forEach(function(k){
-    var p=by[k],cl=classify(p,stdOf(k));
+    var p=by[k],cl=classify(p,rawStd(k));
     for(var i=1;i+1<p.length;i+=2)if(cl[i].kind==='mensa')v.push((p[i+1]-p[i])/MIN);
   });
   var a=avgOf(v);return Math.max(a==null?45:a,S.minPause);
@@ -239,7 +309,6 @@ function expEntry(now){
   Object.keys(by).forEach(function(k){v.push(minOfDay(by[k][0]))});
   var a=avgOf(v);return a==null?510:a;
 }
-
 function weekCalc(mon,now){
   var st=[],i;
   for(i=0;i<7;i++)st.push(dayStats(keyOf(addDays(mon,i)),now));
@@ -250,7 +319,6 @@ function weekCalc(mon,now){
   rem.forEach(function(d){d.target=d.std-share});
   return {st:st,target:target,total:total,closedBal:closedBal,rem:rem,share:share};
 }
-
 function forecast(d,now,lunch,entry){
   var tgt=d.target!=null?d.target:d.std,res=tgt-d.work,n=d.p.length,need=d.mensaDone?0:lunch;
   if(n===0)return {t:atMin(d.k,entry+tgt+lunch),assumed:true,lunch:true};
@@ -263,7 +331,7 @@ function forecast(d,now,lunch,entry){
   return null;
 }
 
-/* ---------- timbrature ---------- */
+/* ============ messaggi ============ */
 var undoFn=null,tTimer=null;
 function toast(msg,undo){
   var el=document.getElementById('toast');
@@ -272,36 +340,42 @@ function toast(msg,undo){
   el.classList.add('show');clearTimeout(tTimer);
   tTimer=setTimeout(function(){el.classList.remove('show');undoFn=null},undo?7000:3000);
 }
-function removePunch(t){reload();punches=punches.filter(function(p){return p!==t});delete kinds[t];save(LS_P,punches);save(LS_K,kinds)}
 
+/* ============ modifiche ============ */
 function addPunch(t,quiet){
-  reload();t=Math.round(t/1000)*1000;
+  derive();t=sec(t);
   var dd=Math.max((S.dedupe||0)*1000,1000);
-  if(punches.some(function(p){return Math.abs(p-t)<dd})){
-    if(!quiet)toast('Ignorata: c’è già una timbratura entro '+S.dedupe+' s');return false;
-  }
-  punches.push(t);punches.sort(function(a,b){return a-b});save(LS_P,punches);
+  if(punches.some(function(p){return Math.abs(p-t)<dd})){if(!quiet)toast('Ignorata: c’è già una timbratura entro '+S.dedupe+' s');return false}
+  mutate(function(st){st.punches=uniqSorted(st.punches.concat([t]));st.deleted=st.deleted.filter(function(x){return x!==t})});
   if(!quiet){
     viewWeek=mondayOf(t);
-    var k=keyOf(t),p=dayPunches(k),cl=classify(p,stdOf(k)),ix=p.indexOf(t);
-    if(cl[ix].ask&&ix===p.length-1){render();askKind(t);return true}
-    toast(labelOf(cl,ix)+' · '+hm(t),function(){removePunch(t);render();toast('Timbratura annullata')});
+    var k=keyOf(t),p=dayPunches(k),cl=classify(p,stdOf(k)||rawStd(k)),ix=p.indexOf(t);
+    if(ix>=0&&cl[ix].ask&&ix===p.length-1){render();askKind(t);return true}
+    render();
+    toast(labelOf(cl,ix)+' · '+hm(t),function(){removePunch(t);toast('Timbratura annullata')});
   }
-  render();return true;
+  return true;
 }
+function removePunch(t){
+  derive();var dd=Math.max((S.dedupe||0)*1000,1000);
+  var gone=rawPunches.filter(function(x){return Math.abs(x-t)<dd});
+  mutate(function(st){st.deleted=uniqSorted(st.deleted.concat(gone,[t]))});
+}
+function setKind(t,k){mutate(function(st){st.kinds[t]={k:k,u:Date.now()}})}
+function setFerie(k,b){mutate(function(st){st.days[k]={ferie:b,u:Date.now()}})}
 
-/* ---------- domanda sul tipo di uscita ---------- */
-var askShownFor=null;
+/* ============ domanda sul tipo di uscita ============ */
+var askShownFor=null,askDismissed={};
 function askKind(t){
   var k=keyOf(t),p=dayPunches(k),ix=p.indexOf(t);if(ix<0)return;
-  var cl=classify(p,stdOf(k)),mensaBefore=false;
+  var cl=classify(p,stdOf(k)||rawStd(k)),mensaBefore=false;
   for(var i=1;i<ix;i+=2)if(cl[i].kind==='mensa')mensaBefore=true;
   askShownFor=t;
   document.getElementById('askT').textContent='Cos’è il tocco delle '+hm(t)+'?';
   document.getElementById('askS').textContent=mensaBefore?'Hai già fatto la mensa oggi.':'È fuori dalla finestra mensa '+fmtHM(S.winA)+'–'+fmtHM(S.winB)+'.';
   var o='';
   if(!mensaBefore)o+='<button class="opt" data-kind="mensa">🍽 Entro in mensa<small>Pausa pranzo: si scalano almeno '+S.minPause+' min</small></button>';
-  o+='<button class="opt" data-kind="pausa">🚶 Esco dai tornelli per una pausa<small>Passeggiata: rientro e riprendo a lavorare</small></button>';
+  o+='<button class="opt" data-kind="pausa">🚶 Esco dai tornelli per una pausa<small>Caffè o passeggiata: rientro e riprendo a lavorare</small></button>';
   o+='<button class="opt" data-kind="fine">🏁 Esco, fine giornata<small>Chiude la giornata e aggiorna il saldo</small></button>';
   o+='<button class="opt cancel" data-kind="undo">Annulla questa timbratura</button>';
   document.getElementById('askO').innerHTML=o;
@@ -309,37 +383,157 @@ function askKind(t){
 }
 document.getElementById('ask').addEventListener('click',function(e){
   var b=e.target.closest('[data-kind]');
-  if(!b){if(e.target.id==='ask')document.getElementById('ask').classList.remove('show');return}
+  if(!b){if(e.target.id==='ask'){askDismissed[askShownFor]=1;document.getElementById('ask').classList.remove('show')}return}
   var t=askShownFor,kd=b.dataset.kind;
   document.getElementById('ask').classList.remove('show');
-  if(kd==='undo'){removePunch(t);render();toast('Timbratura annullata');return}
-  reload();kinds[t]=kd;save(LS_K,kinds);render();
+  if(kd==='undo'){removePunch(t);toast('Timbratura annullata');return}
+  setKind(t,kd);
   toast({mensa:'Ingresso mensa',pausa:'Uscita per pausa',fine:'Uscita'}[kd]+' · '+hm(t));
 });
 function checkPending(){
   var now=Date.now(),d=dayStats(keyOf(now),now);
-  if(d.pending&&now-d.pending<3*3600000&&!document.getElementById('ask').classList.contains('show'))askKind(d.pending);
+  if(d.pending&&!askDismissed[d.pending]&&now-d.pending<3*3600000&&!document.getElementById('ask').classList.contains('show'))askKind(d.pending);
 }
 
+/* ============ timbratura dal link (#p=…) ============ */
 function readHash(){
   var h=location.hash.replace(/^#/,'');if(!h)return;
-  var m=h.match(/(?:^|&)p=([^&]*)/);
   try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
+  var m=h.match(/(?:^|&)p=([^&]*)/);
   if(m){
-    var raw='';try{raw=decodeURIComponent(m[1]).trim()}catch(e){raw=m[1]}
-    var t=NaN;
-    if(/^\d{9,10}$/.test(raw))t=+raw*1000;
-    else if(/^\d{12,13}$/.test(raw))t=+raw;
-    else if(raw&&raw!=='now')t=Date.parse(raw.replace(' ','T'));
-    if(!isFinite(t))t=Date.now();
-    if(t>Date.now()+5*MIN)t=Date.now();
+    var raw='';try{raw=decodeURIComponent(m[1])}catch(e){raw=m[1]}
+    var t=parseTime(raw);
+    if(!isFinite(t)||t>Date.now()+5*MIN)t=Date.now();
     addPunch(t);
+  }
+  var s=h.match(/(?:^|&)k=([^&]*)/);
+  if(s){try{connect(decodeURIComponent(s[1]))}catch(e){}}
+}
+
+/* ============ salvataggio online (gist segreto su GitHub) ============ */
+var cfg=load(LS_CFG,{})||{},syncing=false,syncAgain=false,syncTimer=null,lastSync=0,cloudState='local';
+function setCloud(st,txt){
+  cloudState=st;var el=document.getElementById('cloud');
+  el.className='cloud '+({ok:'ok',err:'err',busy:'busy'}[st]||'');
+  document.getElementById('cloudT').textContent=txt;
+}
+async function gh(path,opt){
+  opt=opt||{};
+  var h={'Accept':'application/vnd.github+json','Authorization':'Bearer '+cfg.token};
+  if(opt.body)h['Content-Type']='application/json';
+  var r=await fetch(API+path,{method:opt.method||'GET',headers:h,body:opt.body?JSON.stringify(opt.body):undefined,cache:'no-store'});
+  if(!r.ok){var e=new Error('HTTP '+r.status);e.status=r.status;throw e}
+  return r.status===204?null:r.json();
+}
+function scheduleSync(ms){clearTimeout(syncTimer);syncTimer=setTimeout(syncNow,ms||0)}
+async function syncNow(){
+  if(!cfg.token||!cfg.gist){showCloudLocal();return}
+  if(syncing){syncAgain=true;return}
+  syncing=true;setCloud('busy','Sincronizzo…');
+  try{
+    var g=await gh('/gists/'+cfg.gist);
+    var f=g.files&&g.files[FILE],R={};
+    if(f){var txt=f.truncated?await (await fetch(f.raw_url,{cache:'no-store'})).text():f.content;try{R=JSON.parse(txt)}catch(e){}}
+    R=normState(R);
+    /* timbrature arrivate dal comando: commenti del gist */
+    var total=+g.comments||0,known=Math.max(R.ccount,loadState().ccount),fromCmd=[];
+    if(total>known){
+      for(var pg=Math.floor(known/100)+1;pg<=Math.ceil(total/100);pg++){
+        var cs=await gh('/gists/'+cfg.gist+'/comments?per_page=100&page='+pg);
+        cs.forEach(function(c){var t=parseTime(c.body);if(!isFinite(t))t=Date.parse(c.created_at);if(isFinite(t))fromCmd.push(t)});
+      }
+    }
+    var st=loadState();merge(st,R);
+    var before=loadState().punches.length;
+    st.punches=uniqSorted(st.punches.concat(fromCmd));st.ccount=Math.max(st.ccount,total);
+    var out=fileOf(st);
+    if(JSON.stringify(out)!==JSON.stringify(fileOf(R))){
+      await gh('/gists/'+cfg.gist,{method:'PATCH',body:{files:{[FILE]:{content:JSON.stringify(out)}}}});
+    }
+    var now2=loadState();merge(now2,st);saveState(now2);
+    lastSync=Date.now();setCloud('ok','Salvato online · '+hm(lastSync));
+    var news=now2.punches.length-before;
+    derive();render();
+    if(fromCmd.length&&news>0){
+      var lt=Math.max.apply(null,fromCmd);
+      var k=keyOf(lt),p=dayPunches(k),ix=p.indexOf(sec(lt));
+      if(ix>=0&&Date.now()-lt<15*MIN){var cl=classify(p,stdOf(k)||rawStd(k));toast(labelOf(cl,ix)+' · '+hm(lt)+' (dal comando)')}
+    }
+    checkPending();
+  }catch(e){
+    if(e.status===401)setCloud('err','Token non più valido: ricollega il salvataggio');
+    else if(e.status===404){setCloud('err','Archivio online non trovato: ricollega');}
+    else setCloud('err','Offline · i dati restano qui e si inviano appena c’è rete');
+  }finally{
+    syncing=false;
+    if(syncAgain){syncAgain=false;scheduleSync(200)}
+  }
+}
+function showCloudLocal(){setCloud('local','Solo su questo telefono · attiva il salvataggio online')}
+
+async function connect(token){
+  token=String(token||'').trim();
+  if(!/^(ghp_|github_pat_|gho_)[A-Za-z0-9_]+$/.test(token)){toast('Il token deve iniziare con ghp_');return}
+  var old=cfg;cfg={token:token};setCloud('busy','Collego…');
+  try{
+    await gh('/user');
+    var found=null;
+    for(var pg=1;pg<=5&&!found;pg++){
+      var list=await gh('/gists?per_page=100&page='+pg);
+      list.forEach(function(g){if(!found&&g.files&&g.files[FILE])found=g});
+      if(list.length<100)break;
+    }
+    if(found)cfg.gist=found.id;
+    else{
+      var g=await gh('/gists',{method:'POST',body:{description:DESC,public:false,files:{[FILE]:{content:JSON.stringify(fileOf(loadState()))}}}});
+      cfg.gist=g.id;
+    }
+    store(LS_CFG,cfg);
+    toast(found?'Collegato: recupero i dati salvati':'Salvataggio online attivato');
+    renderSetup();renderShortcut();await syncNow();
+  }catch(e){
+    cfg=old;store(LS_CFG,cfg);
+    toast(e.status===401?'Token non valido: ricontrolla di averlo copiato tutto':'Non riesco a collegarmi: controlla la rete e riprova');
+    if(cfg.token)syncNow();else showCloudLocal();
   }
 }
 
-/* ---------- render ---------- */
+/* ============ pannelli setup e comando ============ */
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function renderSetup(){
+  var el=document.getElementById('setup');
+  if(cfg.token&&cfg.gist){el.hidden=true;return}
+  el.hidden=false;
+  el.innerHTML='<div class="label">☁︎ Attiva il salvataggio online</div>'+
+   '<p class="sub" style="margin:6px 0 0">Così web app, comando e qualsiasi browser vedono sempre le stesse timbrature, e non perdi nulla.</p>'+
+   '<ol class="sub">'+
+   '<li><a class="btn pri" href="https://github.com/settings/tokens/new?scopes=gist&description=Ore%20lavoro" target="_blank" rel="noopener">Crea il token su GitHub</a><br>Scadenza: <b>No expiration</b>, lascia spuntato solo <b>gist</b>, poi <b>Generate token</b> e copialo.</li>'+
+   '<li>Incollalo qui:<input id="tok" class="field" placeholder="ghp_…" autocapitalize="off" autocorrect="off" spellcheck="false"></li>'+
+   '<li><button class="btn pri" id="tokGo">Collega</button></li></ol>';
+  document.getElementById('tokGo').onclick=function(){connect(document.getElementById('tok').value)};
+}
+function copy(txt,what){
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){toast(what+' copiato')},function(){prompt('Copia:',txt)})}
+  else prompt('Copia:',txt);
+}
+function renderShortcut(){
+  var el=document.getElementById('sc');
+  if(!(cfg.token&&cfg.gist)){el.innerHTML='';return}
+  var url=API+'/gists/'+cfg.gist+'/comments';
+  el.innerHTML='<p class="hint" style="margin-top:16px"><b>Valori per il comando “Timbra”</b> (tocca per copiare)</p>'+
+    '<div class="copyrow"><code>'+esc(url)+'</code><button class="btn" id="cpU">URL</button></div>'+
+    '<div class="copyrow"><code>Bearer '+esc(cfg.token.slice(0,8))+'…</code><button class="btn" id="cpT">Intestazione</button></div>'+
+    '<div class="copyrow"><code>'+esc(SITE)+'#k=…</code><button class="btn" id="cpL">Link collega</button></div>'+
+    '<p class="hint">“Link collega”: aprilo in un altro browser (es. Brave) per collegarlo in un tocco. Contiene il token: non condividerlo.</p>'+
+    '<div class="addrow"><button class="btn" id="unlink">Scollega questo telefono</button></div>';
+  document.getElementById('cpU').onclick=function(){copy(url,'URL')};
+  document.getElementById('cpT').onclick=function(){copy('Bearer '+cfg.token,'Intestazione')};
+  document.getElementById('cpL').onclick=function(){copy(SITE+'#k='+encodeURIComponent(cfg.token),'Link')};
+  document.getElementById('unlink').onclick=function(){if(confirm('Scollegare? I dati online restano su GitHub.')){cfg={};store(LS_CFG,cfg);renderSetup();renderShortcut();showCloudLocal()}};
+}
 
+/* ============ disegno pagina ============ */
+var viewWeek=null,openDay=null;
 function render(){
   var now=Date.now(),curMon=mondayOf(now);
   if(viewWeek==null)viewWeek=curMon;
@@ -352,7 +546,8 @@ function render(){
   /* riepilogo */
   var today=W.st.filter(function(d){return d.isToday})[0],h='';
   var pct=W.target?Math.min(100,W.total/W.target*100):0;
-  if(isFut){h='<div class="label">Settimana futura</div><p class="sub">Obiettivo '+dur(W.target)+'</p>'}
+  if(isFut)h='<div class="label">Settimana futura</div><p class="sub">Obiettivo '+dur(W.target)+'</p>';
+  else if(!W.target&&!W.total)h='<div class="label">Nessun dato in questa settimana</div>';
   else{
     var allClosed=W.rem.length===0;
     h+='<div class="label">'+(allClosed?'Saldo finale settimana':'Saldo giorni chiusi')+'</div>';
@@ -422,14 +617,12 @@ function render(){
     if(d.ferie){right='<span class="chip">Ferie/assenza</span>';line='accreditate '+dur(d.std)}
     else if(d.closed&&(d.p.length||d.std))right='<span class="num">'+dur(d.work)+'</span> <span class="num '+cls(d.work-d.std)+'" style="font-weight:600">'+delta(d.work-d.std)+'</span>';
     else if(d.isToday&&d.p.length)right='<span class="num">'+dur(d.work)+'</span>';
-    if(d.target!=null&&!d.isToday){
-      plan='<div class="plan num">Obiettivo <b>'+dur(d.target)+'</b> · uscita ≈ <b>'+hm(atMin(d.k,entry+d.target+lunch))+'</b> <span class="sub">(entrata '+fmtHM(entry)+')</span></div>';
-    }else if(d.target!=null)plan='<div class="plan num">Obiettivo oggi <b>'+dur(d.target)+'</b></div>';
+    if(d.target!=null&&!d.isToday)plan='<div class="plan num">Obiettivo <b>'+dur(d.target)+'</b> · uscita ≈ <b>'+hm(atMin(d.k,entry+d.target+lunch))+'</b> <span class="sub">(entrata '+fmtHM(entry)+')</span></div>';
+    else if(d.target!=null)plan='<div class="plan num">Obiettivo oggi <b>'+dur(d.target)+'</b></div>';
     var warn='';
+    if(d.std===0&&d.isPast&&!d.p.length&&i<5)line='prima dell’inizio del conteggio';
     if(d.missing)warn='<div class="warn">Manca una timbratura: aggiungila, il tratto aperto non è conteggiato.</div>';
-    if(d.std===0&&d.isPast&&!d.p.length&&i<5){line='prima dell’inizio del conteggio';}
     if(d.state==='assente'&&d.std>0)warn='<div class="warn">Nessuna timbratura: se eri in ferie segna il giorno.</div>';
-
     var ed='<div class="edit">';
     d.p.forEach(function(p,ix){
       ed+='<div class="pl"><span class="num"><b>'+hm(p)+'</b> ';
@@ -448,17 +641,30 @@ function render(){
       (line?'<div class="p num">'+esc(line)+'</div>':'')+plan+warn+ed+'</div>';
   });
   document.getElementById('days').innerHTML=out;
+
+  /* storico settimane */
+  var hh='<div class="label" style="margin-bottom:6px">Settimane precedenti</div>',any=false;
+  for(var w=1;w<=12;w++){
+    var mon=addDays(curMon,-7*w),HW=weekCalc(mon,now);
+    if(!HW.total&&!HW.target)continue;
+    any=true;
+    hh+='<div class="hist" data-week="'+mon+'"><span>'+new Date(mon).toLocaleDateString('it-IT',f)+' – '+new Date(addDays(mon,4)).toLocaleDateString('it-IT',f)+'</span>'+
+        '<span class="num">'+dur(HW.total)+' / '+dur(HW.target)+' <b class="'+cls(HW.closedBal)+'">'+delta(HW.closedBal)+'</b></span></div>';
+  }
+  var hEl=document.getElementById('hist');hEl.innerHTML=any?hh:'';hEl.hidden=!any;
+  document.getElementById('foot').textContent=punches.length+' timbrature in archivio'+(cfg.gist?' · archivio online '+cfg.gist.slice(0,6):'');
 }
 
-/* ---------- eventi ---------- */
+/* ============ eventi ============ */
 var daysEl=document.getElementById('days');
 daysEl.addEventListener('click',function(e){
   var el=e.target;
-  if(el.dataset.del){var t=+el.dataset.del;if(confirm('Eliminare la timbratura delle '+hm(t)+'?')){removePunch(t);render()}return}
+  if(el.dataset.del){var t=+el.dataset.del;if(confirm('Eliminare la timbratura delle '+hm(t)+'?')){removePunch(t)}return}
   if(el.dataset.add){
     var k=el.dataset.add,inp=document.querySelector('input[data-time="'+k+'"]'),m=parseHM(inp&&inp.value);
     if(m==null||isNaN(m)){toast('Scegli un orario');return}
-    addPunch(atMin(k,m),true);toast('Aggiunta '+fmtHM(m));return;
+    if(addPunch(atMin(k,m),true))toast('Aggiunta '+fmtHM(m));else toast('C’è già una timbratura a quell’ora');
+    return;
   }
   if(el.closest('.edit'))return;
   var day=el.closest('.day');if(!day)return;
@@ -466,16 +672,17 @@ daysEl.addEventListener('click',function(e){
 });
 daysEl.addEventListener('change',function(e){
   var el=e.target;
-  if(el.dataset.kindsel){reload();kinds[+el.dataset.kindsel]=el.value;save(LS_K,kinds);render();return}
-  var k=el.dataset.ferie;if(!k)return;
-  reload();if(el.checked)days[k]={ferie:true};else delete days[k];
-  save(LS_D,days);render();
+  if(el.dataset.kindsel){setKind(+el.dataset.kindsel,el.value);return}
+  if(el.dataset.ferie)setFerie(el.dataset.ferie,el.checked);
 });
+document.getElementById('hist').addEventListener('click',function(e){var r=e.target.closest('[data-week]');if(r){viewWeek=+r.dataset.week;openDay=null;render();window.scrollTo(0,0)}});
 document.getElementById('prev').onclick=function(){viewWeek=addDays(viewWeek,-7);openDay=null;render()};
 document.getElementById('next').onclick=function(){viewWeek=addDays(viewWeek,7);openDay=null;render()};
 document.getElementById('wlabel').onclick=function(){viewWeek=mondayOf(Date.now());render()};
 document.getElementById('punch').onclick=function(){addPunch(Date.now())};
 document.getElementById('tundo').onclick=function(){var f=undoFn;undoFn=null;document.getElementById('toast').classList.remove('show');if(f)f()};
+document.getElementById('cloud').onclick=function(){if(cfg.token)syncNow();else document.getElementById('setup').scrollIntoView({behavior:'smooth'})};
+document.getElementById('b_sync').onclick=function(){syncNow()};
 
 function fillSettings(){
   document.getElementById('s_lg').value=fmtHM(S.std[1]);
@@ -483,62 +690,60 @@ function fillSettings(){
   document.getElementById('s_min').value=S.minPause;
   document.getElementById('s_max').value=S.maxPause;
   document.getElementById('s_win').value=fmtHM(S.winA)+'-'+fmtHM(S.winB);
+  document.getElementById('s_cof').value=S.coffee;
   document.getElementById('s_lunch').value=S.lunch==null?'':S.lunch;
   document.getElementById('s_entry').value=S.entry==null?'':fmtHM(S.entry);
   document.getElementById('s_dd').value=S.dedupe;
-  document.getElementById('s_cof').value=S.coffee;
 }
+document.getElementById('settings').addEventListener('toggle',function(){if(this.open)fillSettings()});
 document.getElementById('s_save').onclick=function(){
   var g=function(id){return document.getElementById(id).value.trim()};
   var lg=parseHM(g('s_lg')),ve=parseHM(g('s_ve')),en=parseHM(g('s_entry'));
   var w=g('s_win').split(/\s*[-–]\s*/),wa=parseHM(w[0]),wb=parseHM(w[1]);
   if(lg==null||ve==null||isNaN(lg)||isNaN(ve)||isNaN(en)||wa==null||wb==null||isNaN(wa)||isNaN(wb)){toast('Formato non valido (es. 8:00, 12:00-14:00)');return}
   var num=function(id,d){var v=parseInt(g(id),10);return isNaN(v)?d:v};
-  S.std={1:lg,2:lg,3:lg,4:lg,5:ve};S.minPause=num('s_min',30);S.maxPause=num('s_max',90);
-  S.winA=wa;S.winB=wb;S.lunch=g('s_lunch')===''?null:num('s_lunch',45);S.entry=en;S.dedupe=num('s_dd',60);S.coffee=num('s_cof',30);
-  save(LS_S,S);render();toast('Impostazioni salvate · obiettivo '+dur(lg*4+ve));
+  var ns={std:{1:lg,2:lg,3:lg,4:lg,5:ve},minPause:num('s_min',30),maxPause:num('s_max',90),winA:wa,winB:wb,coffee:num('s_cof',30),
+          lunch:g('s_lunch')===''?null:num('s_lunch',45),entry:en,dedupe:num('s_dd',60),v:3,u:Date.now()};
+  mutate(function(st){st.settings=ns});
+  toast('Impostazioni salvate · obiettivo '+dur(lg*4+ve));
 };
 document.getElementById('b_exp').onclick=function(){
-  reload();
-  var k2={};Object.keys(kinds).forEach(function(k){k2[new Date(+k).toISOString()]=kinds[k]});
-  document.getElementById('bk').value=JSON.stringify({v:2,punches:punches.map(function(p){return new Date(p).toISOString()}),kinds:k2,days:days,settings:S});
-  document.getElementById('bk').select();
+  var ta=document.getElementById('bk');ta.value=JSON.stringify(fileOf(loadState()));ta.select();
 };
 document.getElementById('b_imp').onclick=function(){
-  var txt=document.getElementById('bk').value.trim();if(!txt)return;reload();
-  var list=[],data=null;
-  try{data=JSON.parse(txt)}catch(e){}
-  if(data&&data.punches){list=data.punches;if(data.days)Object.assign(days,data.days);
-    if(data.kinds)Object.keys(data.kinds).forEach(function(k){var t=Date.parse(k);if(isFinite(t))kinds[Math.round(t/1000)*1000]=data.kinds[k]});
-    save(LS_K,kinds)}
-  else list=txt.split(/[\r\n,;]+/);
-  var n=0;
-  list.forEach(function(s){
-    s=String(s).trim();if(!s)return;
-    var t=/^\d{12,13}$/.test(s)?+s:/^\d{9,10}$/.test(s)?+s*1000:Date.parse(s.replace(' ','T'));
-    if(isFinite(t)&&addPunch(t,true))n++;
+  var txt=document.getElementById('bk').value.trim();if(!txt)return;
+  var data=null;try{data=JSON.parse(txt)}catch(e){}
+  var before=loadState().punches.length;
+  mutate(function(st){
+    if(data&&data.punches){
+      var d=Object.assign({},data);
+      d.punches=(data.punches||[]).map(function(x){return isNum(x)?x:Date.parse(x)});
+      if(data.kinds&&!Object.keys(data.kinds).every(function(k){return /^\d+$/.test(k)})){
+        var k2={};Object.keys(data.kinds).forEach(function(k){var t=Date.parse(k);if(isFinite(t))k2[sec(t)]=typeof data.kinds[k]==='string'?{k:data.kinds[k],u:1}:data.kinds[k]});d.kinds=k2;
+      }
+      if(data.days)Object.keys(data.days).forEach(function(k){if(data.days[k].u==null)data.days[k].u=1});
+      if(data.settings&&data.settings.u==null)d.settings=null;
+      merge(st,d);
+    }else{
+      txt.split(/[\r\n;]+/).forEach(function(s){var t=parseTime(s);if(isFinite(t))st.punches=uniqSorted(st.punches.concat([t]))});
+    }
   });
-  save(LS_D,days);render();toast('Importate '+n+' timbrature');
+  toast('Importate '+(loadState().punches.length-before)+' timbrature');
 };
 
-
-/* ---------- diagnostica: dove salva iOS ---------- */
-function diag(){
-  var standalone=window.navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
-  var ok=true;try{localStorage.setItem('ore.test','1');localStorage.removeItem('ore.test')}catch(e){ok=false}
-  var el=document.getElementById('diag'),h='';
-  if(!ok)h='<b>Il telefono non permette di salvare.</b><div class="sub">Probabilmente è una scheda di Navigazione privata o sono bloccati i cookie. Apri il link in una scheda normale di Safari.</div>';
-  else if(standalone)h='<b>Stai usando l’icona come “web app”.</b><div class="sub">In questa modalità iOS tiene i dati separati da Safari, dove scrive il comando, quindi qui non vedi le timbrature. Elimina l’icona dalla Home e riaggiungila da Safari con <b>“Apri come web app” disattivato</b>.</div>';
-  el.innerHTML=h;el.hidden=!h;
-  document.getElementById('foot').textContent=(standalone?'Web app':'Safari')+' · archivio '+(ok?'ok':'non disponibile')+' · '+punches.length+' timbrature salvate';
-  if(navigator.storage&&navigator.storage.persist){try{navigator.storage.persist()}catch(e){}}
-}
+/* ============ avvio ============ */
 window.addEventListener('hashchange',readHash);
-document.addEventListener('visibilitychange',function(){if(!document.hidden){reload();render();diag();checkPending()}});
-window.addEventListener('pageshow',function(){reload();render()});
-window.addEventListener('storage',function(){reload();render()});
-save(LS_S,S);fillSettings();readHash();render();diag();checkPending();
-setInterval(render,20000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden){derive();render();checkPending();if(Date.now()-lastSync>5000)syncNow()}});
+window.addEventListener('pageshow',function(){derive();render()});
+window.addEventListener('storage',function(){derive();render()});
+window.addEventListener('online',function(){syncNow()});
+derive();
+if(!load(LS_STATE,null))saveState(loadState()); /* migra i dati vecchi */
+readHash();render();renderSetup();renderShortcut();
+if(cfg.token&&cfg.gist)syncNow();else showCloudLocal();
+checkPending();
+setInterval(function(){render();if(!document.hidden&&cfg.token&&Date.now()-lastSync>60000)syncNow()},20000);
+if('serviceWorker' in navigator){try{navigator.serviceWorker.register('sw.js')}catch(e){}}
 })();
 
 </script>
