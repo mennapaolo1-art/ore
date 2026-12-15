@@ -229,25 +229,44 @@ function parseTime(raw){
 /* ============ classificazione timbrature ============
    pari = si entra a lavorare; dispari = si esce: mensa | pausa | fine */
 function classify(p,std){
-  var res=[],mensaSeen=false,work=0;
+  /* Ogni timbratura ha un tipo: in (entrata/rientro) | mensa | pausa | fine.
+     Il tipo scelto da te vince; altrimenti lo deduco da stato e orario. */
+  var res=[],working=false,mensaSeen=false,work=0,lastIn=null,lastOut=null;
   for(var i=0;i<p.length;i++){
-    if(i%2===0){res.push({kind:'in'});continue}
-    work+=(p[i]-p[i-1])/MIN;
-    var t=p[i],ex=kinds[t],last=i===p.length-1,m=minOfDay(t),k,ask=false,afterLunch=false;
-    var prevOut=i>=3?res[i-2]:null,fromLunch=prevOut&&(prevOut.kind==='mensa'||prevOut.afterLunch);
-    if(ex){k=ex;if(k==='fine'&&!last)k='pausa';if(k==='pausa'&&fromLunch)afterLunch=true}
-    else if(!mensaSeen&&m>=S.winA&&m<S.winB)k='mensa';
-    else if(fromLunch&&(t-p[i-1])/MIN<=S.coffee){k='pausa';afterLunch=true}
-    else if(mensaSeen&&work>=std-60)k='fine';
-    else{ask=true;k=last?'fine':'pausa'}
-    if(k==='mensa')mensaSeen=true;
-    res.push({kind:k,ask:ask,afterLunch:afterLunch});
+    var t=p[i],ex=kinds[t],m=minOfDay(t),k,ask=false,afterLunch=false,anomaly=null;
+    if(ex&&ex!=='auto')k=ex;
+    else if(!working)k='in';
+    else{
+      var w=work+(t-lastIn)/MIN,fromLunch=lastOut&&(lastOut.kind==='mensa'||lastOut.afterLunch);
+      if(!mensaSeen&&m>=S.winA&&m<S.winB)k='mensa';
+      else if(fromLunch&&(t-lastIn)/MIN<=S.coffee){k='pausa';afterLunch=true}
+      else if(mensaSeen&&w>=std-60)k='fine';
+      else{ask=true;k=(i===p.length-1)?'fine':'pausa'}
+    }
+    if(k==='in'){
+      if(working)anomaly='Due entrate di fila: manca un’uscita in mezzo';
+      else{working=true;lastIn=t}
+    }else{
+      if(!working)anomaly='Uscita senza entrata prima';
+      else{
+        work+=(t-lastIn)/MIN;working=false;
+        if(k==='pausa'&&lastOut&&(lastOut.kind==='mensa'||lastOut.afterLunch))afterLunch=true;
+        if(k==='mensa')mensaSeen=true;
+      }
+    }
+    var r={kind:k,ask:ask,afterLunch:afterLunch,explicit:!!(ex&&ex!=='auto'),anomaly:anomaly,prevOut:lastOut};
+    if(k!=='in'&&!anomaly)lastOut={kind:k,t:t,afterLunch:afterLunch};
+    res.push(r);
   }
   return res;
 }
 function labelOf(cl,i){
   var c=cl[i];
-  if(c.kind==='in'){if(i===0)return 'Entrata';var pk=cl[i-1].kind;return pk==='mensa'?'Uscita mensa':pk==='pausa'?'Rientro dalla pausa':'Entrata'}
+  if(c.kind==='in'){
+    var po=c.prevOut;
+    if(!po)return 'Entrata';
+    return po.kind==='mensa'?'Uscita mensa':po.kind==='pausa'?'Rientro dalla pausa':'Rientro';
+  }
   var L={mensa:'Ingresso mensa',pausa:'Uscita per pausa',fine:'Uscita'}[c.kind];
   return c.ask?L+' (?)':L;
 }
@@ -263,29 +282,35 @@ function stdOf(k){
 function dayStats(k,now){
   var p=dayPunches(k),tk=keyOf(now),isToday=k===tk,isPast=k<tk;
   var ferie=!!(days[k]&&days[k].ferie),std=stdOf(k),cl=classify(p,std||rawStd(k));
-  var work=0,mensa=0,mensaGap=0,pausa=0,open=false,missing=false,mensaDone=false,mensaStart=null,i;
-  for(i=0;i<p.length;i+=2){
-    if(i+1<p.length)work+=p[i+1]-p[i];
-    else if(isToday){work+=Math.max(0,now-p[i]);open=true}
-    else missing=true;
+  var work=0,mensa=0,mensaGap=0,pausa=0,working=false,lastIn=null,lastOut=null,mensaDone=false,anomalies=0,i;
+  for(i=0;i<p.length;i++){
+    var c=cl[i],t=p[i];
+    if(c.anomaly){anomalies++;continue}
+    if(c.kind==='in'){
+      if(lastOut){var g=(t-lastOut.t)/MIN;if(lastOut.kind==='mensa'){mensa+=g;mensaGap+=g;mensaDone=true}else pausa+=g}
+      working=true;lastIn=t;lastOut=null;
+    }else{work+=t-lastIn;working=false;lastOut={kind:c.kind,t:t}}
   }
-  for(i=1;i<p.length;i+=2){
-    var g=(i+1<p.length)?(p[i+1]-p[i])/MIN:(isToday?(now-p[i])/MIN:0);
-    if(cl[i].kind==='mensa'){mensa+=g;if(i+1<p.length){mensaDone=true;mensaGap+=g}else mensaStart=p[i]}
-    else if(cl[i].kind==='pausa')pausa+=g;
-  }
+  var open=false,missing=false,state,mensaStart=null;
+  if(working){if(isToday){work+=Math.max(0,now-lastIn);open=true}else missing=true}
   work/=MIN;
+  if(!working&&lastOut&&isToday&&lastOut.kind!=='fine'){
+    var gg=(now-lastOut.t)/MIN;
+    if(lastOut.kind==='mensa'){mensa+=gg;mensaStart=lastOut.t}else pausa+=gg;
+  }
   var deducted=0;
   if(mensaDone&&mensaGap<S.minPause){deducted=S.minPause-mensaGap;work-=deducted}
-  var n=p.length,lastK=n?cl[n-1].kind:null,state;
+  var n=p.length;
   if(ferie)state='ferie';
   else if(!n)state=isPast?'assente':'vuoto';
-  else if(n%2===1)state=isToday?'lavoro':'incompleto';
-  else state=lastK==='fine'?'chiuso':(isToday?lastK:'chiuso');
-  var closed=ferie||isPast||(isToday&&n>0&&n%2===0&&lastK==='fine');
-  var pending=(isToday&&n%2===0&&n>0&&cl[n-1].ask)?p[n-1]:null;
+  else if(working)state=isToday?'lavoro':'incompleto';
+  else if(!lastOut)state=isToday?'vuoto':'chiuso';
+  else state=(lastOut.kind==='fine'||!isToday)?'chiuso':lastOut.kind;
+  var closed=ferie||isPast||(isToday&&state==='chiuso');
+  var pending=null;
+  if(isToday&&n&&cl[n-1].ask&&!working)pending=p[n-1];
   return {k:k,p:p,cl:cl,isToday:isToday,isPast:isPast,ferie:ferie,std:std,work:ferie?std:work,
-          mensa:mensa,pausa:pausa,deducted:deducted,open:open,missing:missing,mensaDone:mensaDone,
+          mensa:mensa,pausa:pausa,deducted:deducted,open:open,missing:missing||anomalies>0,anomalies:anomalies,mensaDone:mensaDone,
           mensaStart:mensaStart,closed:closed,state:state,pending:pending,target:null};
 }
 function avgOf(a){return a.length?a.reduce(function(s,x){return s+x},0)/a.length:null}
@@ -299,7 +324,7 @@ function expLunch(now){
   var by=recentDays(now),v=[];
   Object.keys(by).forEach(function(k){
     var p=by[k],cl=classify(p,rawStd(k));
-    for(var i=1;i+1<p.length;i+=2)if(cl[i].kind==='mensa')v.push((p[i+1]-p[i])/MIN);
+    for(var i=0;i+1<p.length;i++)if(cl[i].kind==='mensa'&&!cl[i].anomaly&&cl[i+1].kind==='in')v.push((p[i+1]-p[i])/MIN);
   });
   var a=avgOf(v);return Math.max(a==null?45:a,S.minPause);
 }
@@ -374,21 +399,26 @@ function closeAsk(){document.getElementById('ask').classList.remove('show');askS
 function askKind(t,fromEditor){
   derive();
   var k=keyOf(t),p=dayPunches(k),ix=p.indexOf(t);if(ix<0)return;
-  var cl=classify(p,stdOf(k)||rawStd(k)),isOut=ix%2===1;
+  var cl=classify(p,stdOf(k)||rawStd(k));
   askShownFor=t;askStep='main';
   document.getElementById('askT').textContent='Cos’è il tocco delle '+hm(t)+'?';
   document.getElementById('askS').textContent='Ora: '+labelOf(cl,ix).replace(' (?)','')+(cl[ix].ask?' (da confermare)':'')+'. Scegli cosa è davvero.';
   var o='';
-  if(isOut){
-    o+='<button class="opt" data-kind="mensa">🍽 Entro in mensa<small>Pausa pranzo: si scalano almeno '+S.minPause+' min</small></button>';
-    o+='<button class="opt" data-kind="pausa">🚶 Esco per una pausa<small>Caffè o passeggiata: poi rientro</small></button>';
-    o+='<button class="opt" data-kind="fine">🏁 Esco, fine giornata</button>';
-  }
-  o+='<button class="opt" data-kind="missing">↩︎ '+(isOut?'È un rientro: ho dimenticato di timbrare l’uscita prima':'Ho dimenticato una timbratura prima di questa')+
+  o+='<button class="opt" data-kind="in">🏢 Entrata / rientro<small>Da qui riprendo a lavorare</small></button>';
+  o+='<button class="opt" data-kind="mensa">🍽 Entro in mensa<small>Pausa pranzo: si scalano almeno '+S.minPause+' min</small></button>';
+  o+='<button class="opt" data-kind="pausa">🚶 Esco per una pausa<small>Caffè o passeggiata: poi rientro</small></button>';
+  o+='<button class="opt" data-kind="fine">🏁 Esco, fine giornata</button>';
+  if(cl[ix].explicit)o+='<button class="opt" data-kind="auto">✨ Lascia decidere all’app</button>';
+  o+='<button class="opt" data-kind="missing">↩︎ Ho dimenticato una timbratura prima di questa'+
      '<small>Tengo l’ora di questo tocco e aggiungo quella mancante</small></button>';
   o+='<button class="opt cancel" data-kind="undo">Elimina questa timbratura</button>';
   document.getElementById('askO').innerHTML=o;
   document.getElementById('ask').classList.add('show');
+}
+function workingAt(k,mt){
+  var pp=dayPunches(k).filter(function(x){return x<mt}),cl=classify(pp,stdOf(k)||rawStd(k)),w=false;
+  cl.forEach(function(c){if(c.anomaly)return;w=c.kind==='in'});
+  return w;
 }
 function askMissing(t){
   askStep='missing';
@@ -418,19 +448,19 @@ document.getElementById('ask').addEventListener('click',function(e){
     var mt=atMin(keyOf(t),m);
     if(mt>=t){toast('Deve essere prima delle '+hm(t));return}
     var kind=kd.slice(2);
-    var pos=dayPunches(keyOf(t)).filter(function(x){return x<mt}).length; /* pari = entrata/rientro, dispari = uscita */
-    if(kind==='in'&&pos%2===1){toast('A quell’ora risulti già dentro: controlla l’orario o scegli un’uscita');return}
-    if(kind!=='in'&&pos%2===0){toast('A quell’ora risulti fuori: lì manca un’entrata, non un’uscita');return}
+    var inside=workingAt(keyOf(t),mt);
+    if(kind==='in'&&inside){toast('A quell’ora risulti già dentro: controlla l’orario o scegli un’uscita');return}
+    if(kind!=='in'&&!inside){toast('A quell’ora risulti fuori: lì manca un’entrata, non un’uscita');return}
     closeAsk();
     if(!addPunch(mt,true)){toast('C’è già una timbratura a quell’ora');return}
-    if(kind!=='in')setKind(sec(mt),kind);
+    setKind(sec(mt),kind);
     toast('Aggiunta '+(kind==='in'?'Entrata':KLAB[kind])+' · '+hm(mt));
     return;
   }
   closeAsk();
   if(kd==='undo'){removePunch(t);toast('Timbratura eliminata');return}
   setKind(t,kd);
-  toast(KLAB[kd]+' · '+hm(t));
+  toast(kd==='auto'?'Tipo deciso dall’app':(kd==='in'?'Entrata / rientro':KLAB[kd])+' · '+hm(t));
 });
 function checkPending(){
   var now=Date.now(),d=dayStats(keyOf(now),now);
@@ -612,7 +642,7 @@ function render(){
       var L=W.last,ld=dateFromKey(L.k),diff=L.target-L.std;
       h+='<p class="sub" style="margin:10px 0 0">'+(L.isToday?'Oggi è l’ultimo giorno':'Ultimo giorno, <b>'+WD[ld.getDay()]+' '+ld.getDate()+'</b>')+
         ': per chiudere le '+dur(W.target)+' servono <b>'+dur(L.target)+'</b>'+
-        (Math.round(diff)!==0?' ('+delta(diff).replace('+','')+(diff>0?' in più':' in meno')+' rispetto a '+dur(L.std)+')':'')+
+        (Math.round(diff)!==0?' ('+delta(Math.abs(diff)).replace('+','')+(diff>0?' in più':' in meno')+' rispetto a '+dur(L.std)+')':'')+
         (W.rem.length>1?'. Negli altri giorni calcolo 8 ore.':'.')+'</p>';
       if(L.target>570)h+='<div class="warn" style="margin-top:6px">Più di 9h30 nell’ultimo giorno: conviene recuperare un po’ nei giorni prima.</div>';
       if(L.target===0&&!L.closed)h+='<div class="sub" style="margin-top:6px"><b>Hai già raggiunto le ore della settimana.</b></div>';
@@ -661,8 +691,10 @@ function render(){
     if(i>=5&&!d.p.length&&!d.ferie)return;
     var dt=dateFromKey(d.k),right='',line='',plan='';
     if(d.p.length){
-      var segs=[];
-      for(var j=0;j<d.p.length;j+=2)segs.push(hm(d.p[j])+'–'+(d.p[j+1]?hm(d.p[j+1]):(d.isToday?'ora':'?')));
+      var segs=[],st0=null;
+      d.p.forEach(function(t,j){var c=d.cl[j];if(c.anomaly)return;
+        if(c.kind==='in')st0=t;else if(st0!=null){segs.push(hm(st0)+'–'+hm(t));st0=null}});
+      if(st0!=null)segs.push(hm(st0)+'–'+(d.isToday?'ora':'?'));
       line=segs.join(' · ');
     }
     if(d.ferie){right='<span class="chip">Ferie/assenza</span>';line='accreditate '+dur(d.std)}
@@ -673,17 +705,17 @@ function render(){
     else if(d.target!=null)plan='<div class="plan num">Obiettivo oggi <b>'+dur(d.target)+'</b>'+lastTag+'</div>';
     var warn='';
     if(d.std===0&&d.isPast&&!d.p.length&&i<5)line='prima dell’inizio del conteggio';
-    if(d.missing)warn='<div class="warn">Manca una timbratura: aggiungila, il tratto aperto non è conteggiato.</div>';
+    if(d.missing){var an=d.cl.filter(function(c){return c.anomaly})[0];
+      warn='<div class="warn">'+(an?an.anomaly+': controlla i tipi o aggiungi la timbratura mancante.':'Manca un’uscita: aggiungila, il tratto aperto non è conteggiato.')+'</div>'}
     if(d.state==='assente'&&d.std>0)warn='<div class="warn">Nessuna timbratura: se eri in ferie segna il giorno.</div>';
     var ed='<div class="edit">';
     d.p.forEach(function(p,ix){
-      ed+='<div class="pl"><span class="num"><b data-sheet="'+p+'" style="text-decoration:underline">'+hm(p)+'</b> ';
-      if(ix%2===1){
-        var kd=d.cl[ix].kind;
-        ed+='<select data-kindsel="'+p+'">'+[['mensa','Ingresso mensa'],['pausa','Uscita per pausa'],['fine','Uscita']].map(function(o){
-          return '<option value="'+o[0]+'"'+(o[0]===kd?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select>';
-      }else ed+=labelOf(d.cl,ix);
-      ed+='</span><button class="del" data-del="'+p+'">Elimina</button></div>';
+      var c=d.cl[ix],cur=c.explicit?c.kind:'auto';
+      ed+='<div class="pl"><span class="num"><b data-sheet="'+p+'" style="text-decoration:underline">'+hm(p)+'</b> '+
+        '<select data-kindsel="'+p+'">'+[['auto','Auto: '+labelOf(d.cl,ix)],['in','Entrata / rientro'],['mensa','Ingresso mensa'],['pausa','Uscita per pausa'],['fine','Uscita fine giornata']].map(function(o){
+          return '<option value="'+o[0]+'"'+(o[0]===cur?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select>'+
+        (c.anomaly?' <span class="warn">⚠︎</span>':'')+
+        '</span><button class="del" data-del="'+p+'">Elimina</button></div>';
     });
     ed+='<div class="addrow"><input type="time" data-time="'+d.k+'"><button data-add="'+d.k+'">Aggiungi</button></div>';
     ed+='<label class="addrow" style="font-size:14px"><input type="checkbox" data-ferie="'+d.k+'"'+(d.ferie?' checked':'')+'> Ferie / permesso (accredita '+dur(rawStd(d.k))+')</label>';
