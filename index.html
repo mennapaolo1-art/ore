@@ -367,30 +367,70 @@ function setKind(t,k){mutate(function(st){st.kinds[t]={k:k,u:Date.now()}})}
 function setFerie(k,b){mutate(function(st){st.days[k]={ferie:b,u:Date.now()}})}
 
 /* ============ domanda sul tipo di uscita ============ */
-var askShownFor=null,askDismissed={};
-function askKind(t){
+var askShownFor=null,askDismissed={},askStep=null;
+var KLAB={mensa:'Ingresso mensa',pausa:'Uscita per pausa',fine:'Uscita'};
+function closeAsk(){document.getElementById('ask').classList.remove('show');askStep=null}
+/* foglio con TUTTE le scelte per una timbratura (anche quelle classificate da sole) */
+function askKind(t,fromEditor){
+  derive();
   var k=keyOf(t),p=dayPunches(k),ix=p.indexOf(t);if(ix<0)return;
-  var cl=classify(p,stdOf(k)||rawStd(k)),mensaBefore=false;
-  for(var i=1;i<ix;i+=2)if(cl[i].kind==='mensa')mensaBefore=true;
-  askShownFor=t;
+  var cl=classify(p,stdOf(k)||rawStd(k)),isOut=ix%2===1;
+  askShownFor=t;askStep='main';
   document.getElementById('askT').textContent='Cos’è il tocco delle '+hm(t)+'?';
-  document.getElementById('askS').textContent=mensaBefore?'Hai già fatto la mensa oggi.':'È fuori dalla finestra mensa '+fmtHM(S.winA)+'–'+fmtHM(S.winB)+'.';
+  document.getElementById('askS').textContent='Ora: '+labelOf(cl,ix).replace(' (?)','')+(cl[ix].ask?' (da confermare)':'')+'. Scegli cosa è davvero.';
   var o='';
-  if(!mensaBefore)o+='<button class="opt" data-kind="mensa">🍽 Entro in mensa<small>Pausa pranzo: si scalano almeno '+S.minPause+' min</small></button>';
-  o+='<button class="opt" data-kind="pausa">🚶 Esco dai tornelli per una pausa<small>Caffè o passeggiata: rientro e riprendo a lavorare</small></button>';
-  o+='<button class="opt" data-kind="fine">🏁 Esco, fine giornata<small>Chiude la giornata e aggiorna il saldo</small></button>';
-  o+='<button class="opt cancel" data-kind="undo">Annulla questa timbratura</button>';
+  if(isOut){
+    o+='<button class="opt" data-kind="mensa">🍽 Entro in mensa<small>Pausa pranzo: si scalano almeno '+S.minPause+' min</small></button>';
+    o+='<button class="opt" data-kind="pausa">🚶 Esco per una pausa<small>Caffè o passeggiata: poi rientro</small></button>';
+    o+='<button class="opt" data-kind="fine">🏁 Esco, fine giornata</button>';
+  }
+  o+='<button class="opt" data-kind="missing">↩︎ '+(isOut?'È un rientro: ho dimenticato di timbrare l’uscita prima':'Ho dimenticato una timbratura prima di questa')+
+     '<small>Tengo l’ora di questo tocco e aggiungo quella mancante</small></button>';
+  o+='<button class="opt cancel" data-kind="undo">Elimina questa timbratura</button>';
   document.getElementById('askO').innerHTML=o;
   document.getElementById('ask').classList.add('show');
 }
+function askMissing(t){
+  askStep='missing';
+  var k=keyOf(t),prev=dayPunches(k).filter(function(x){return x<t}).pop();
+  var guess=t-Math.round(expLunch(Date.now()))*MIN;
+  if(prev&&guess<=prev)guess=prev+Math.round((t-prev)/2);
+  if(minOfDay(t)>=S.winA&&minOfDay(t)<S.winB+90&&!prev)guess=t-Math.round(expLunch(Date.now()))*MIN;
+  document.getElementById('askT').textContent='A che ora era la timbratura dimenticata?';
+  document.getElementById('askS').textContent='Il tocco delle '+hm(t)+' resta com’è.';
+  document.getElementById('askO').innerHTML=
+    '<input type="time" id="missT" class="field" style="margin-top:12px" value="'+hm(guess)+'">'+
+    '<button class="opt" data-kind="m_mensa">🍽 Era l’ingresso in mensa</button>'+
+    '<button class="opt" data-kind="m_pausa">🚶 Era un’uscita per pausa</button>'+
+    '<button class="opt" data-kind="m_in">🏢 Era l’entrata a lavoro</button>'+
+    '<button class="opt" data-kind="m_fine">🏁 Era un’uscita di fine giornata</button>'+
+    '<button class="opt cancel" data-kind="back">Indietro</button>';
+}
 document.getElementById('ask').addEventListener('click',function(e){
   var b=e.target.closest('[data-kind]');
-  if(!b){if(e.target.id==='ask'){askDismissed[askShownFor]=1;document.getElementById('ask').classList.remove('show')}return}
+  if(!b){if(e.target.id==='ask'){askDismissed[askShownFor]=1;closeAsk()}return}
   var t=askShownFor,kd=b.dataset.kind;
-  document.getElementById('ask').classList.remove('show');
-  if(kd==='undo'){removePunch(t);toast('Timbratura annullata');return}
+  if(kd==='missing'){askMissing(t);return}
+  if(kd==='back'){askKind(t);return}
+  if(kd.indexOf('m_')===0){
+    var m=parseHM(document.getElementById('missT').value);
+    if(m==null||isNaN(m)){toast('Scegli l’orario');return}
+    var mt=atMin(keyOf(t),m);
+    if(mt>=t){toast('Deve essere prima delle '+hm(t));return}
+    var kind=kd.slice(2);
+    var pos=dayPunches(keyOf(t)).filter(function(x){return x<mt}).length; /* pari = entrata/rientro, dispari = uscita */
+    if(kind==='in'&&pos%2===1){toast('A quell’ora risulti già dentro: controlla l’orario o scegli un’uscita');return}
+    if(kind!=='in'&&pos%2===0){toast('A quell’ora risulti fuori: lì manca un’entrata, non un’uscita');return}
+    closeAsk();
+    if(!addPunch(mt,true)){toast('C’è già una timbratura a quell’ora');return}
+    if(kind!=='in')setKind(sec(mt),kind);
+    toast('Aggiunta '+(kind==='in'?'Entrata':KLAB[kind])+' · '+hm(mt));
+    return;
+  }
+  closeAsk();
+  if(kd==='undo'){removePunch(t);toast('Timbratura eliminata');return}
   setKind(t,kd);
-  toast({mensa:'Ingresso mensa',pausa:'Uscita per pausa',fine:'Uscita'}[kd]+' · '+hm(t));
+  toast(KLAB[kd]+' · '+hm(t));
 });
 function checkPending(){
   var now=Date.now(),d=dayStats(keyOf(now),now);
@@ -433,24 +473,29 @@ async function syncNow(){
   if(syncing){syncAgain=true;return}
   syncing=true;setCloud('busy','Sincronizzo…');
   try{
-    var g=await gh('/gists/'+cfg.gist);
+    var g=await gh('/gists/'+cfg.gist+'?t='+Date.now());
     var f=g.files&&g.files[FILE],R={};
     if(f){var txt=f.truncated?await (await fetch(f.raw_url,{cache:'no-store'})).text():f.content;try{R=JSON.parse(txt)}catch(e){}}
     R=normState(R);
-    /* timbrature arrivate dal comando: commenti del gist */
-    var total=+g.comments||0,known=Math.max(R.ccount,loadState().ccount),fromCmd=[];
-    if(total>known){
-      for(var pg=Math.floor(known/100)+1;pg<=Math.ceil(total/100);pg++){
-        var cs=await gh('/gists/'+cfg.gist+'/comments?per_page=100&page='+pg);
-        cs.forEach(function(c){var t=parseTime(c.body);if(!isFinite(t))t=Date.parse(c.created_at);if(isFinite(t))fromCmd.push(t)});
-      }
+    /* timbrature arrivate dal comando: commenti del gist.
+       Non mi fido del conteggio dei commenti (GitHub lo aggiorna in ritardo):
+       rileggo sempre l'ultima pagina nota e vado avanti finché ci sono commenti */
+    var known=Math.max(R.ccount,loadState().ccount),fromCmd=[],seen=known;
+    for(var pg=Math.floor(Math.max(0,known-1)/100)+1;pg<200;pg++){
+      var cs=await gh('/gists/'+cfg.gist+'/comments?per_page=100&page='+pg+'&t='+Date.now());
+      cs.forEach(function(c){var t=parseTime(c.body);if(!isFinite(t))t=Date.parse(c.created_at);if(isFinite(t))fromCmd.push(t)});
+      seen=Math.max(seen,(pg-1)*100+cs.length);
+      if(cs.length<100)break;
     }
     var st=loadState();merge(st,R);
     var before=loadState().punches.length;
-    st.punches=uniqSorted(st.punches.concat(fromCmd));st.ccount=Math.max(st.ccount,total);
+    st.punches=uniqSorted(st.punches.concat(fromCmd));st.ccount=Math.max(st.ccount,seen);
+    /* salvo subito sul telefono, prima di scrivere online */
+    var keep=loadState();merge(keep,st);saveState(keep);derive();render();
     var out=fileOf(st);
     if(JSON.stringify(out)!==JSON.stringify(fileOf(R))){
-      await gh('/gists/'+cfg.gist,{method:'PATCH',body:{files:{[FILE]:{content:JSON.stringify(out)}}}});
+      try{await gh('/gists/'+cfg.gist,{method:'PATCH',body:{files:{[FILE]:{content:JSON.stringify(out)}}}})}
+      catch(e){e.where='scrittura';throw e}
     }
     var now2=loadState();merge(now2,st);saveState(now2);
     lastSync=Date.now();setCloud('ok','Salvato online · '+hm(lastSync));
@@ -465,6 +510,7 @@ async function syncNow(){
   }catch(e){
     if(e.status===401)setCloud('err','Token non più valido: ricollega il salvataggio');
     else if(e.status===404){setCloud('err','Archivio online non trovato: ricollega');}
+    else if(e.status)setCloud('err','Errore GitHub '+e.status+(e.where?' in '+e.where:'')+' · tocca per riprovare');
     else setCloud('err','Offline · i dati restano qui e si inviano appena c’è rete');
   }finally{
     syncing=false;
@@ -535,10 +581,11 @@ function renderShortcut(){
 }
 
 /* ============ disegno pagina ============ */
-var viewWeek=null,openDay=null;
+var viewWeek=null,openDay=keyOf(Date.now()),closedToday=false;
 function render(){
   var now=Date.now(),curMon=mondayOf(now);
   if(viewWeek==null)viewWeek=curMon;
+  if(openDay==null&&!closedToday)openDay=keyOf(now);
   var W=weekCalc(viewWeek,now),lunch=expLunch(now),entry=expEntry(now);
   var isCur=viewWeek===curMon,isFut=viewWeek>curMon;
   var sun=addDays(viewWeek,6),f={day:'numeric',month:'short'};
@@ -609,7 +656,7 @@ function render(){
   }else tEl.hidden=true;
 
   /* giorni */
-  var out='<div class="label" style="margin-bottom:8px">Dettaglio e piano · tocca un giorno per modificarlo</div>';
+  var out='<div class="label" style="margin-bottom:8px">Dettaglio e piano · tocca un orario per cambiarne il tipo</div>';
   W.st.forEach(function(d,i){
     if(i>=5&&!d.p.length&&!d.ferie)return;
     var dt=dateFromKey(d.k),right='',line='',plan='';
@@ -630,7 +677,7 @@ function render(){
     if(d.state==='assente'&&d.std>0)warn='<div class="warn">Nessuna timbratura: se eri in ferie segna il giorno.</div>';
     var ed='<div class="edit">';
     d.p.forEach(function(p,ix){
-      ed+='<div class="pl"><span class="num"><b>'+hm(p)+'</b> ';
+      ed+='<div class="pl"><span class="num"><b data-sheet="'+p+'" style="text-decoration:underline">'+hm(p)+'</b> ';
       if(ix%2===1){
         var kd=d.cl[ix].kind;
         ed+='<select data-kindsel="'+p+'">'+[['mensa','Ingresso mensa'],['pausa','Uscita per pausa'],['fine','Uscita']].map(function(o){
@@ -664,6 +711,7 @@ function render(){
 var daysEl=document.getElementById('days');
 daysEl.addEventListener('click',function(e){
   var el=e.target;
+  if(el.dataset.sheet){askKind(+el.dataset.sheet,true);return}
   if(el.dataset.del){var t=+el.dataset.del;if(confirm('Eliminare la timbratura delle '+hm(t)+'?')){removePunch(t)}return}
   if(el.dataset.add){
     var k=el.dataset.add,inp=document.querySelector('input[data-time="'+k+'"]'),m=parseHM(inp&&inp.value);
@@ -673,7 +721,7 @@ daysEl.addEventListener('click',function(e){
   }
   if(el.closest('.edit'))return;
   var day=el.closest('.day');if(!day)return;
-  openDay=openDay===day.dataset.k?null:day.dataset.k;render();
+  if(openDay===day.dataset.k){openDay=null;if(day.dataset.k===keyOf(Date.now()))closedToday=true}else openDay=day.dataset.k;render();
 });
 daysEl.addEventListener('change',function(e){
   var el=e.target;
