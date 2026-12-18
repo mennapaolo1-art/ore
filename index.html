@@ -111,11 +111,7 @@ a.btn{display:inline-block;text-decoration:none}
       <div class="set">
         <span>Ore standard Lun–Gio</span><input id="s_lg" inputmode="numeric" placeholder="8:00">
         <span>Ore standard Venerdì</span><input id="s_ve" inputmode="numeric" placeholder="7:00">
-        <span>Mensa minima scalata (min)</span><input id="s_min" inputmode="numeric" placeholder="30">
-        <span>Mensa massima (min)</span><input id="s_max" inputmode="numeric" placeholder="90">
-        <span>Finestra ingresso mensa</span><input id="s_win" placeholder="12:00-14:00">
-        <span>Caffè/passeggiata dopo mensa: uscite entro (min)</span><input id="s_cof" inputmode="numeric" placeholder="30">
-        <span>Mensa prevista (min, vuoto = media)</span><input id="s_lunch" inputmode="numeric" placeholder="auto">
+        <span>Pausa pranzo scalata sempre (min)</span><input id="s_min" inputmode="numeric" placeholder="30">
         <span>Entrata tipica (vuoto = media)</span><input id="s_entry" inputmode="numeric" placeholder="auto">
         <span>Ignora doppie timbrature entro (s)</span><input id="s_dd" inputmode="numeric" placeholder="60">
       </div>
@@ -138,8 +134,7 @@ a.btn{display:inline-block;text-decoration:none}
 var LS_STATE='ore.state.v3', LS_CFG='ore.cfg.v1';
 var API='https://api.github.com', FILE='ore-dati.json', DESC='Ore lavoro – dati (non cancellare)';
 var MIN=60000, SITE='https://mennapaolo1-art.github.io/ore/';
-var DEF={std:{1:480,2:480,3:480,4:480,5:420}, minPause:30, maxPause:90, winA:720, winB:840, coffee:30,
-         lunch:null, entry:null, dedupe:60};
+var DEF={std:{1:480,2:480,3:480,4:480,5:420}, minPause:30, entry:null, dedupe:60};
 var WD=['Dom','Lun','Mar','Mer','Gio','Ven','Sab'];
 
 function load(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
@@ -158,7 +153,7 @@ function normState(s){
   o.punches=uniqSorted(s.punches||[]); o.deleted=uniqSorted(s.deleted||[]);
   Object.keys(s.kinds||{}).forEach(function(k){var v=s.kinds[k];if(v&&v.k)o.kinds[sec(+k)]={k:v.k,u:+v.u||0}});
   Object.keys(s.days||{}).forEach(function(k){var v=s.days[k];if(v)o.days[k]={ferie:!!v.ferie,u:+v.u||0}});
-  o.settings=s.settings||null; o.ccount=+s.ccount||0;
+  o.settings=s.settings||null; o.ccount=+s.ccount||0; o.mig4=s.mig4?1:0;
   return o;
 }
 function migrate(){
@@ -178,10 +173,10 @@ function merge(a,b){
   Object.keys(b.kinds).forEach(function(k){if(!a.kinds[k]||b.kinds[k].u>a.kinds[k].u)a.kinds[k]=b.kinds[k]});
   Object.keys(b.days).forEach(function(k){if(!a.days[k]||b.days[k].u>a.days[k].u)a.days[k]=b.days[k]});
   if(b.settings&&(!a.settings||(+b.settings.u||0)>(+a.settings.u||0)))a.settings=b.settings;
-  a.ccount=Math.max(a.ccount,b.ccount);
+  a.ccount=Math.max(a.ccount,b.ccount);a.mig4=(a.mig4||b.mig4)?1:0;
   return a;
 }
-function fileOf(s){return {v:3,app:SITE,punches:s.punches,deleted:s.deleted,kinds:s.kinds,days:s.days,settings:s.settings,ccount:s.ccount}}
+function fileOf(s){return {v:3,app:SITE,punches:s.punches,deleted:s.deleted,kinds:s.kinds,days:s.days,settings:s.settings,ccount:s.ccount,mig4:s.mig4||0}}
 
 /* viste derivate usate dai calcoli */
 var punches=[],kinds={},days={},S=null,rawPunches=[];
@@ -228,47 +223,34 @@ function parseTime(raw){
 
 /* ============ classificazione timbrature ============
    pari = si entra a lavorare; dispari = si esce: mensa | pausa | fine */
-function classify(p,std){
-  /* Ogni timbratura ha un tipo: in (entrata/rientro) | mensa | pausa | fine.
-     Il tipo scelto da te vince; altrimenti lo deduco da stato e orario. */
-  var res=[],working=false,mensaSeen=false,work=0,lastIn=null,lastOut=null;
+function classify(p,std,isPast){
+  /* Regola del gestionale: conta il tempo dentro i tornelli (entrata→uscita),
+     ogni uscita in mezzo è tempo non lavorato, poi toglie sempre 30 min di pranzo.
+     Tipi: in (entrata/rientro) | pausa (esco e rientro) | fine (uscita di fine giornata) */
+  var res=[],working=false,work=0,lastIn=null,lastOut=null;
   for(var i=0;i<p.length;i++){
-    var t=p[i],ex=kinds[t],m=minOfDay(t),k,ask=false,afterLunch=false,anomaly=null;
+    var t=p[i],ex=kinds[t],k,anomaly=null;
+    if(ex==='mensa')ex='pausa';
+    if(ex==='skip'){res.push({kind:'skip',explicit:true,anomaly:null,prevOut:lastOut,ask:false});continue}
     if(ex&&ex!=='auto')k=ex;
     else if(!working)k='in';
     else{
-      var w=work+(t-lastIn)/MIN,fromLunch=lastOut&&(lastOut.kind==='mensa'||lastOut.afterLunch);
-      if(!mensaSeen&&m>=S.winA&&m<S.winB)k='mensa';
-      else if(fromLunch&&(t-lastIn)/MIN<=S.coffee){k='pausa';afterLunch=true}
-      else if(mensaSeen&&w>=std-60)k='fine';
-      else{ask=true;k=(i===p.length-1)?'fine':'pausa'}
+      var gross=work+(t-lastIn)/MIN;
+      k=(gross>=std+S.minPause-60||(isPast&&i===p.length-1))?'fine':'pausa';
     }
-    if(k==='in'){
-      if(working)anomaly='Due entrate di fila: manca un’uscita in mezzo';
-      else{working=true;lastIn=t}
-    }else{
-      if(!working)anomaly='Uscita senza entrata prima';
-      else{
-        work+=(t-lastIn)/MIN;working=false;
-        if(k==='pausa'&&lastOut&&(lastOut.kind==='mensa'||lastOut.afterLunch))afterLunch=true;
-        if(k==='mensa')mensaSeen=true;
-      }
-    }
-    var r={kind:k,ask:ask,afterLunch:afterLunch,explicit:!!(ex&&ex!=='auto'),anomaly:anomaly,prevOut:lastOut};
-    if(k!=='in'&&!anomaly)lastOut={kind:k,t:t,afterLunch:afterLunch};
+    if(k==='in'){if(working)anomaly='Due entrate di fila: manca un’uscita in mezzo';else{working=true;lastIn=t}}
+    else{if(!working)anomaly='Uscita senza entrata prima';else{work+=(t-lastIn)/MIN;working=false}}
+    var r={kind:k,explicit:!!(ex&&ex!=='auto'),anomaly:anomaly,prevOut:lastOut,ask:false};
+    if(k!=='in'&&!anomaly)lastOut={kind:k,t:t};
     res.push(r);
   }
   return res;
 }
 function labelOf(cl,i){
   var c=cl[i];
-  if(c.kind==='in'){
-    var po=c.prevOut;
-    if(!po)return 'Entrata';
-    return po.kind==='mensa'?'Uscita mensa':po.kind==='pausa'?'Rientro dalla pausa':'Rientro';
-  }
-  var L={mensa:'Ingresso mensa',pausa:'Uscita per pausa',fine:'Uscita'}[c.kind];
-  return c.ask?L+' (?)':L;
+  if(c.kind==='skip')return 'Ignorata (non è un tornello)';
+  if(c.kind==='in')return c.prevOut?'Rientro':'Entrata';
+  return {pausa:'Uscita per pausa',fine:'Uscita'}[c.kind]||'Uscita';
 }
 
 /* ============ calcoli ============ */
@@ -281,57 +263,42 @@ function stdOf(k){
 }
 function dayStats(k,now){
   var p=dayPunches(k),tk=keyOf(now),isToday=k===tk,isPast=k<tk;
-  var ferie=!!(days[k]&&days[k].ferie),std=stdOf(k),cl=classify(p,std||rawStd(k));
-  var work=0,mensa=0,mensaGap=0,pausa=0,working=false,lastIn=null,lastOut=null,mensaDone=false,anomalies=0,i;
+  var ferie=!!(days[k]&&days[k].ferie),std=stdOf(k),cl=classify(p,std||rawStd(k),isPast);
+  var work=0,pausa=0,working=false,lastIn=null,lastOut=null,firstIn=null,anomalies=0,i;
   for(i=0;i<p.length;i++){
     var c=cl[i],t=p[i];
+    if(c.kind==='skip')continue;
     if(c.anomaly){anomalies++;continue}
     if(c.kind==='in'){
-      if(lastOut){var g=(t-lastOut.t)/MIN;if(lastOut.kind==='mensa'){mensa+=g;mensaGap+=g;mensaDone=true}else pausa+=g}
+      if(lastOut)pausa+=(t-lastOut.t)/MIN;
+      if(firstIn==null)firstIn=t;
       working=true;lastIn=t;lastOut=null;
     }else{work+=t-lastIn;working=false;lastOut={kind:c.kind,t:t}}
   }
-  var open=false,missing=false,state,mensaStart=null;
+  var open=false,missing=false,state;
   if(working){if(isToday){work+=Math.max(0,now-lastIn);open=true}else missing=true}
   work/=MIN;
-  if(!working&&lastOut&&isToday&&lastOut.kind!=='fine'){
-    var gg=(now-lastOut.t)/MIN;
-    if(lastOut.kind==='mensa'){mensa+=gg;mensaStart=lastOut.t}else pausa+=gg;
-  }
-  var deducted=0;
-  if(mensaDone&&mensaGap<S.minPause){deducted=S.minPause-mensaGap;work-=deducted}
+  var gross=work;
+  if(!working&&lastOut&&isToday&&lastOut.kind==='pausa')pausa+=(now-lastOut.t)/MIN;
+  var deducted=(firstIn!=null)?S.minPause:0;
+  var net=gross-deducted;
   var n=p.length;
   if(ferie)state='ferie';
   else if(!n)state=isPast?'assente':'vuoto';
   else if(working)state=isToday?'lavoro':'incompleto';
   else if(!lastOut)state=isToday?'vuoto':'chiuso';
-  else state=(lastOut.kind==='fine'||!isToday)?'chiuso':lastOut.kind;
+  else state=(lastOut.kind==='fine'||!isToday)?'chiuso':'pausa';
   var closed=ferie||isPast||(isToday&&state==='chiuso');
-  var pending=null;
-  if(isToday&&n&&cl[n-1].ask&&!working)pending=p[n-1];
-  return {k:k,p:p,cl:cl,isToday:isToday,isPast:isPast,ferie:ferie,std:std,work:ferie?std:work,
-          mensa:mensa,pausa:pausa,deducted:deducted,open:open,missing:missing||anomalies>0,anomalies:anomalies,mensaDone:mensaDone,
-          mensaStart:mensaStart,closed:closed,state:state,pending:pending,target:null};
+  return {k:k,p:p,cl:cl,isToday:isToday,isPast:isPast,ferie:ferie,std:std,work:ferie?std:net,gross:gross,
+          pausa:pausa,deducted:deducted,open:open,missing:missing||anomalies>0,anomalies:anomalies,firstIn:firstIn,
+          closed:closed,state:state,pending:null,target:null};
 }
 function avgOf(a){return a.length?a.reduce(function(s,x){return s+x},0)/a.length:null}
-function recentDays(now){
-  var from=addDays(mondayOf(now),-14),by={};
-  punches.forEach(function(p){if(p>=from&&p<now){var k=keyOf(p);(by[k]=by[k]||[]).push(p)}});
-  return by;
-}
-function expLunch(now){
-  if(S.lunch!=null)return Math.max(S.lunch,S.minPause);
-  var by=recentDays(now),v=[];
-  Object.keys(by).forEach(function(k){
-    var p=by[k],cl=classify(p,rawStd(k));
-    for(var i=0;i+1<p.length;i++)if(cl[i].kind==='mensa'&&!cl[i].anomaly&&cl[i+1].kind==='in')v.push((p[i+1]-p[i])/MIN);
-  });
-  var a=avgOf(v);return Math.max(a==null?45:a,S.minPause);
-}
 function expEntry(now){
   if(S.entry!=null)return S.entry;
-  var by=recentDays(now),v=[];
-  Object.keys(by).forEach(function(k){v.push(minOfDay(by[k][0]))});
+  var from=addDays(mondayOf(now),-14),by={},v=[];
+  punches.forEach(function(p){if(p>=from&&p<now){var k=keyOf(p);if(!by[k])by[k]=p}});
+  Object.keys(by).forEach(function(k){if(k!==keyOf(now))v.push(minOfDay(by[k]))});
   var a=avgOf(v);return a==null?510:a;
 }
 function weekCalc(mon,now){
@@ -340,21 +307,15 @@ function weekCalc(mon,now){
   var target=0,total=0,closedBal=0;
   st.forEach(function(d){target+=d.std;total+=d.work;if(d.closed)closedBal+=d.work-d.std});
   var rem=st.filter(function(d){return !d.closed&&!d.isPast&&d.std>0&&!d.ferie});
-  /* 8h (orario standard) nei giorni che restano; tutto lo scarto va sull'ultimo giorno per chiudere le ore della settimana */
-  rem.forEach(function(d){d.target=d.std});
   var last=rem.length?rem[rem.length-1]:null;
-  if(last){last.target=Math.max(0,last.std-closedBal);last.isLast=true}
   return {st:st,target:target,total:total,closedBal:closedBal,rem:rem,last:last};
 }
-function forecast(d,now,lunch,entry){
-  var tgt=d.target!=null?d.target:d.std,res=tgt-d.work,n=d.p.length,need=d.mensaDone?0:lunch;
-  if(n===0)return {t:atMin(d.k,entry+tgt+lunch),assumed:true,lunch:true};
-  if(d.state==='mensa'){var ret=Math.max(now,d.mensaStart+lunch*MIN);return {t:ret+res*MIN,ret:ret}}
-  if(d.state==='pausa')return {t:now+(res+need)*MIN,walk:true,lunch:!d.mensaDone};
-  if(d.state==='lavoro'){
-    if(res<=0&&d.mensaDone)return {t:now+res*MIN,done:true};
-    return {t:now+(res+need)*MIN,lunch:!d.mensaDone};
-  }
+/* uscita indicata: sempre ore standard + 30 min pranzo + il tempo passato fuori */
+function forecast(d,now,entry){
+  var res=d.std-d.work;
+  if(!d.p.length)return {t:atMin(d.k,entry+d.std+S.minPause),assumed:true};
+  if(d.state==='lavoro')return {t:now+res*MIN,done:res<=0};
+  if(d.state==='pausa')return {t:now+res*MIN,walk:true};
   return null;
 }
 
@@ -393,7 +354,7 @@ function setFerie(k,b){mutate(function(st){st.days[k]={ferie:b,u:Date.now()}})}
 
 /* ============ domanda sul tipo di uscita ============ */
 var askShownFor=null,askDismissed={},askStep=null;
-var KLAB={mensa:'Ingresso mensa',pausa:'Uscita per pausa',fine:'Uscita'};
+var KLAB={pausa:'Uscita per pausa',fine:'Uscita'};
 function closeAsk(){document.getElementById('ask').classList.remove('show');askStep=null}
 /* foglio con TUTTE le scelte per una timbratura (anche quelle classificate da sole) */
 function askKind(t,fromEditor){
@@ -405,9 +366,9 @@ function askKind(t,fromEditor){
   document.getElementById('askS').textContent='Ora: '+labelOf(cl,ix).replace(' (?)','')+(cl[ix].ask?' (da confermare)':'')+'. Scegli cosa è davvero.';
   var o='';
   o+='<button class="opt" data-kind="in">🏢 Entrata / rientro<small>Da qui riprendo a lavorare</small></button>';
-  o+='<button class="opt" data-kind="mensa">🍽 Entro in mensa<small>Pausa pranzo: si scalano almeno '+S.minPause+' min</small></button>';
-  o+='<button class="opt" data-kind="pausa">🚶 Esco per una pausa<small>Caffè o passeggiata: poi rientro</small></button>';
+  o+='<button class="opt" data-kind="pausa">🚶 Esco dai tornelli e poi rientro<small>Pranzo fuori, caffè, passeggiata: il tempo fuori non conta</small></button>';
   o+='<button class="opt" data-kind="fine">🏁 Esco, fine giornata</button>';
+  o+='<button class="opt" data-kind="skip">🚫 Ignora: non è un tornello<small>Es. un tocco in mensa: resta salvato ma non conta</small></button>';
   if(cl[ix].explicit)o+='<button class="opt" data-kind="auto">✨ Lascia decidere all’app</button>';
   o+='<button class="opt" data-kind="missing">↩︎ Ho dimenticato una timbratura prima di questa'+
      '<small>Tengo l’ora di questo tocco e aggiungo quella mancante</small></button>';
@@ -417,21 +378,19 @@ function askKind(t,fromEditor){
 }
 function workingAt(k,mt){
   var pp=dayPunches(k).filter(function(x){return x<mt}),cl=classify(pp,stdOf(k)||rawStd(k)),w=false;
-  cl.forEach(function(c){if(c.anomaly)return;w=c.kind==='in'});
+  cl.forEach(function(c){if(c.anomaly||c.kind==='skip')return;w=c.kind==='in'});
   return w;
 }
 function askMissing(t){
   askStep='missing';
   var k=keyOf(t),prev=dayPunches(k).filter(function(x){return x<t}).pop();
-  var guess=t-Math.round(expLunch(Date.now()))*MIN;
+  var guess=t-15*MIN;
   if(prev&&guess<=prev)guess=prev+Math.round((t-prev)/2);
-  if(minOfDay(t)>=S.winA&&minOfDay(t)<S.winB+90&&!prev)guess=t-Math.round(expLunch(Date.now()))*MIN;
   document.getElementById('askT').textContent='A che ora era la timbratura dimenticata?';
   document.getElementById('askS').textContent='Il tocco delle '+hm(t)+' resta com’è.';
   document.getElementById('askO').innerHTML=
     '<input type="time" id="missT" class="field" style="margin-top:12px" value="'+hm(guess)+'">'+
-    '<button class="opt" data-kind="m_mensa">🍽 Era l’ingresso in mensa</button>'+
-    '<button class="opt" data-kind="m_pausa">🚶 Era un’uscita per pausa</button>'+
+    '<button class="opt" data-kind="m_pausa">🚶 Era un’uscita dai tornelli (poi sono rientrato)</button>'+
     '<button class="opt" data-kind="m_in">🏢 Era l’entrata a lavoro</button>'+
     '<button class="opt" data-kind="m_fine">🏁 Era un’uscita di fine giornata</button>'+
     '<button class="opt cancel" data-kind="back">Indietro</button>';
@@ -460,7 +419,7 @@ document.getElementById('ask').addEventListener('click',function(e){
   closeAsk();
   if(kd==='undo'){removePunch(t);toast('Timbratura eliminata');return}
   setKind(t,kd);
-  toast(kd==='auto'?'Tipo deciso dall’app':(kd==='in'?'Entrata / rientro':KLAB[kd])+' · '+hm(t));
+  toast(kd==='auto'?'Tipo deciso dall’app':(kd==='in'?'Entrata / rientro':kd==='skip'?'Ignorata':KLAB[kd])+' · '+hm(t));
 });
 function checkPending(){
   var now=Date.now(),d=dayStats(keyOf(now),now);
@@ -528,6 +487,7 @@ async function syncNow(){
       catch(e){e.where='scrittura';throw e}
     }
     var now2=loadState();merge(now2,st);saveState(now2);
+    if(migrateMensa())now2=loadState();
     lastSync=Date.now();setCloud('ok','Salvato online · '+hm(lastSync));
     var news=now2.punches.length-before;
     derive();render();
@@ -616,66 +576,53 @@ function render(){
   var now=Date.now(),curMon=mondayOf(now);
   if(viewWeek==null)viewWeek=curMon;
   if(openDay==null&&!closedToday)openDay=keyOf(now);
-  var W=weekCalc(viewWeek,now),lunch=expLunch(now),entry=expEntry(now);
+  var W=weekCalc(viewWeek,now),entry=expEntry(now);
   var isCur=viewWeek===curMon,isFut=viewWeek>curMon;
   var sun=addDays(viewWeek,6),f={day:'numeric',month:'short'};
   document.getElementById('wlabel').textContent=(isCur?'Questa settimana · ':'')+
     new Date(viewWeek).toLocaleDateString('it-IT',f)+' – '+new Date(sun).toLocaleDateString('it-IT',f);
 
-  /* riepilogo */
+  /* riepilogo: delta della settimana */
   var today=W.st.filter(function(d){return d.isToday})[0],h='';
   var pct=W.target?Math.min(100,W.total/W.target*100):0;
   if(isFut)h='<div class="label">Settimana futura</div><p class="sub">Obiettivo '+dur(W.target)+'</p>';
   else if(!W.target&&!W.total)h='<div class="label">Nessun dato in questa settimana</div>';
   else{
     var allClosed=W.rem.length===0;
-    h+='<div class="label">'+(allClosed?'Saldo finale settimana':'Saldo giorni chiusi')+'</div>';
+    h+='<div class="label">'+(allClosed?'Delta finale della settimana':'Delta della settimana (giorni chiusi)')+'</div>';
     h+='<div class="big num '+cls(W.closedBal)+'">'+delta(W.closedBal)+'</div>';
     if(isCur&&today&&!today.closed&&today.p.length&&!today.ferie){
-      var ifNow=W.closedBal+today.work-today.std-(today.mensaDone?0:Math.max(0,S.minPause-(today.state==='mensa'?today.mensa:0)));
+      var ifNow=W.closedBal+today.work-today.std;
       h+='<div class="sub">Se esci adesso: <b class="num '+cls(ifNow)+'">'+delta(ifNow)+'</b></div>';
     }
     h+='<div class="bar"><i style="width:'+pct.toFixed(1)+'%"></i></div>';
     h+='<div class="row sub num"><span>'+dur(W.total)+' su '+dur(W.target)+'</span><span>'+
        (W.target-W.total>0?'mancano '+dur(W.target-W.total):'obiettivo raggiunto')+'</span></div>';
-    if(W.last){
-      var L=W.last,ld=dateFromKey(L.k),diff=L.target-L.std;
-      h+='<p class="sub" style="margin:10px 0 0">'+(L.isToday?'Oggi è l’ultimo giorno':'Ultimo giorno, <b>'+WD[ld.getDay()]+' '+ld.getDate()+'</b>')+
-        ': per chiudere le '+dur(W.target)+' servono <b>'+dur(L.target)+'</b>'+
-        (Math.round(diff)!==0?' ('+delta(Math.abs(diff)).replace('+','')+(diff>0?' in più':' in meno')+' rispetto a '+dur(L.std)+')':'')+
-        (W.rem.length>1?'. Negli altri giorni calcolo 8 ore.':'.')+'</p>';
-      if(L.target>570)h+='<div class="warn" style="margin-top:6px">Più di 9h30 nell’ultimo giorno: conviene recuperare un po’ nei giorni prima.</div>';
-      if(L.target===0&&!L.closed)h+='<div class="sub" style="margin-top:6px"><b>Hai già raggiunto le ore della settimana.</b></div>';
-    }
   }
   document.getElementById('hero').innerHTML=h;
 
   /* oggi */
   var tEl=document.getElementById('today');
   if(isCur&&today&&(today.std>0||today.p.length)&&!today.ferie){
-    var chip={lavoro:'<span class="chip on">● Al lavoro</span>',mensa:'<span class="chip wait">In mensa</span>',
-      pausa:'<span class="chip wait">In pausa</span>',chiuso:'<span class="chip">Giornata chiusa</span>',
-      vuoto:'<span class="chip">Non ancora timbrato</span>'}[today.state]||'';
-    var t='<div class="row"><div class="label">Oggi</div>'+chip+'</div>';
-    t+='<div class="timer num">'+dur(today.work)+'</div>';
-    var bits=[];
-    if(today.mensa>0)bits.push('mensa '+Math.round(today.mensa)+' min'+(today.state==='mensa'?' (in corso)':''));
-    if(today.pausa>0)bits.push('pause '+Math.round(today.pausa)+' min'+(today.state==='pausa'?' (in corso)':''));
-    if(today.deducted>0)bits.push('scalati '+Math.round(today.deducted)+' min per arrivare a '+S.minPause+' di mensa');
-    if(bits.length)t+='<div class="sub">'+bits.join(' · ')+'</div>';
-    if(today.state==='mensa'&&today.mensa>S.maxPause)t+='<div class="warn">Mensa oltre '+fmtHM(S.maxPause)+'</div>';
+    var chip={lavoro:'<span class="chip on">● Al lavoro</span>',pausa:'<span class="chip wait">Fuori dai tornelli</span>',
+      chiuso:'<span class="chip">Giornata chiusa</span>',vuoto:'<span class="chip">Non ancora timbrato</span>'}[today.state]||'';
+    var t='<div class="row"><div class="label">Oggi · per il gestionale</div>'+chip+'</div>';
+    t+='<div class="timer num">'+dur(Math.max(0,today.work))+'</div>';
+    var bits=['presenza '+dur(today.gross)+' − '+S.minPause+' min pranzo'];
+    if(today.pausa>0)bits.push('fuori '+Math.round(today.pausa)+' min'+(today.state==='pausa'?' (in corso)':''));
+    t+='<div class="sub">'+bits.join(' · ')+'</div>';
     if(!today.closed){
-      var fc=forecast(today,now,lunch,entry),tg=today.target!=null?today.target:today.std;
+      var fc=forecast(today,now,entry);
       if(fc){
-        t+='<div class="exit"><div class="label">'+(fc.done?'Obiettivo di oggi raggiunto alle':'Uscita indicativa')+'</div>'+
-           '<div class="row"><b class="num">'+hm(fc.t)+'</b><span class="sub num">obiettivo oggi '+dur(tg)+'</span></div>';
-        var notes=[];
-        if(fc.assumed)notes.push('se entri alle '+fmtHM(entry));
-        if(fc.ret)notes.push('se rientri dalla mensa alle '+hm(fc.ret));
-        if(fc.walk)notes.push('si sposta in avanti finché sei in pausa');
-        if(fc.lunch)notes.push('con '+Math.round(lunch)+' min di mensa');
-        if(today.mensaDone&&!fc.done)notes.push('calcolata dal tuo rientro reale');
-        if(notes.length)t+='<div class="hint">'+notes.join(', ')+'</div>';
+        var plus=fmtHM(today.std+S.minPause);
+        t+='<div class="exit"><div class="label">'+(fc.done?'Ore di oggi fatte dalle':'Puoi uscire alle')+'</div>'+
+           '<div class="row"><b class="num">'+hm(fc.t)+'</b><span class="sub num">'+(fc.assumed?'se entri alle '+fmtHM(entry):'entrata '+hm(today.firstIn))+' + '+plus+
+           (today.pausa>0?' + '+Math.round(today.pausa)+' min fuori':'')+'</span></div>';
+        if(fc.walk)t+='<div class="hint">Si sposta in avanti finché sei fuori</div>';
+        if(today.isLast===undefined&&W.last&&W.last.k===today.k&&!fc.assumed){
+          var pari=fc.t-W.closedBal*MIN;
+          if(Math.round(W.closedBal)!==0)t+='<div class="hint">Ultimo giorno: per chiudere la settimana in pari <b>'+hm(pari)+'</b></div>';
+        }
         t+='</div>';
       }
     }else{
@@ -692,7 +639,7 @@ function render(){
     var dt=dateFromKey(d.k),right='',line='',plan='';
     if(d.p.length){
       var segs=[],st0=null;
-      d.p.forEach(function(t,j){var c=d.cl[j];if(c.anomaly)return;
+      d.p.forEach(function(t,j){var c=d.cl[j];if(c.anomaly||c.kind==='skip')return;
         if(c.kind==='in')st0=t;else if(st0!=null){segs.push(hm(st0)+'–'+hm(t));st0=null}});
       if(st0!=null)segs.push(hm(st0)+'–'+(d.isToday?'ora':'?'));
       line=segs.join(' · ');
@@ -700,9 +647,7 @@ function render(){
     if(d.ferie){right='<span class="chip">Ferie/assenza</span>';line='accreditate '+dur(d.std)}
     else if(d.closed&&(d.p.length||d.std))right='<span class="num">'+dur(d.work)+'</span> <span class="num '+cls(d.work-d.std)+'" style="font-weight:600">'+delta(d.work-d.std)+'</span>';
     else if(d.isToday&&d.p.length)right='<span class="num">'+dur(d.work)+'</span>';
-    var lastTag=d.isLast?' <span class="chip">ultimo giorno</span>':'';
-    if(d.target!=null&&!d.isToday)plan='<div class="plan num">Obiettivo <b>'+dur(d.target)+'</b> · uscita ≈ <b>'+hm(atMin(d.k,entry+d.target+(d.target>0?lunch:0)))+'</b> <span class="sub">(entrata '+fmtHM(entry)+')</span>'+lastTag+'</div>';
-    else if(d.target!=null)plan='<div class="plan num">Obiettivo oggi <b>'+dur(d.target)+'</b>'+lastTag+'</div>';
+    if(!d.isPast&&!d.isToday&&d.std>0&&!d.ferie)plan='<div class="plan num">Uscita ≈ <b>'+hm(atMin(d.k,entry+d.std+S.minPause))+'</b> <span class="sub">se entri alle '+fmtHM(entry)+' (+'+fmtHM(d.std+S.minPause)+')</span></div>';
     var warn='';
     if(d.std===0&&d.isPast&&!d.p.length&&i<5)line='prima dell’inizio del conteggio';
     if(d.missing){var an=d.cl.filter(function(c){return c.anomaly})[0];
@@ -712,7 +657,7 @@ function render(){
     d.p.forEach(function(p,ix){
       var c=d.cl[ix],cur=c.explicit?c.kind:'auto';
       ed+='<div class="pl"><span class="num"><b data-sheet="'+p+'" style="text-decoration:underline">'+hm(p)+'</b> '+
-        '<select data-kindsel="'+p+'">'+[['auto','Auto: '+labelOf(d.cl,ix)],['in','Entrata / rientro'],['mensa','Ingresso mensa'],['pausa','Uscita per pausa'],['fine','Uscita fine giornata']].map(function(o){
+        '<select data-kindsel="'+p+'">'+[['auto','Auto: '+labelOf(d.cl,ix)],['in','Entrata / rientro'],['pausa','Uscita e poi rientro'],['fine','Uscita fine giornata'],['skip','Ignora (non è un tornello)']].map(function(o){
           return '<option value="'+o[0]+'"'+(o[0]===cur?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select>'+
         (c.anomaly?' <span class="warn">⚠︎</span>':'')+
         '</span><button class="del" data-del="'+p+'">Elimina</button></div>';
@@ -773,10 +718,6 @@ function fillSettings(){
   document.getElementById('s_lg').value=fmtHM(S.std[1]);
   document.getElementById('s_ve').value=fmtHM(S.std[5]);
   document.getElementById('s_min').value=S.minPause;
-  document.getElementById('s_max').value=S.maxPause;
-  document.getElementById('s_win').value=fmtHM(S.winA)+'-'+fmtHM(S.winB);
-  document.getElementById('s_cof').value=S.coffee;
-  document.getElementById('s_lunch').value=S.lunch==null?'':S.lunch;
   document.getElementById('s_entry').value=S.entry==null?'':fmtHM(S.entry);
   document.getElementById('s_dd').value=S.dedupe;
 }
@@ -784,11 +725,9 @@ document.getElementById('settings').addEventListener('toggle',function(){if(this
 document.getElementById('s_save').onclick=function(){
   var g=function(id){return document.getElementById(id).value.trim()};
   var lg=parseHM(g('s_lg')),ve=parseHM(g('s_ve')),en=parseHM(g('s_entry'));
-  var w=g('s_win').split(/\s*[-–]\s*/),wa=parseHM(w[0]),wb=parseHM(w[1]);
-  if(lg==null||ve==null||isNaN(lg)||isNaN(ve)||isNaN(en)||wa==null||wb==null||isNaN(wa)||isNaN(wb)){toast('Formato non valido (es. 8:00, 12:00-14:00)');return}
+  if(lg==null||ve==null||isNaN(lg)||isNaN(ve)||isNaN(en)){toast('Formato non valido (es. 8:00)');return}
   var num=function(id,d){var v=parseInt(g(id),10);return isNaN(v)?d:v};
-  var ns={std:{1:lg,2:lg,3:lg,4:lg,5:ve},minPause:num('s_min',30),maxPause:num('s_max',90),winA:wa,winB:wb,coffee:num('s_cof',30),
-          lunch:g('s_lunch')===''?null:num('s_lunch',45),entry:en,dedupe:num('s_dd',60),v:3,u:Date.now()};
+  var ns={std:{1:lg,2:lg,3:lg,4:lg,5:ve},minPause:num('s_min',30),entry:en,dedupe:num('s_dd',60),v:4,u:Date.now()};
   mutate(function(st){st.settings=ns});
   toast('Impostazioni salvate · obiettivo '+dur(lg*4+ve));
 };
@@ -816,6 +755,28 @@ document.getElementById('b_imp').onclick=function(){
   toast('Importate '+(loadState().punches.length-before)+' timbrature');
 };
 
+/* ============ passaggio alla regola dei tornelli (una volta sola) ============
+   Le coppie mensa timbrate prima non sono tornelli: le segno "Ignora". */
+var MIG_CUTOFF=Date.parse('2026-12-18T15:00:00+01:00'); /* da qui in poi la mensa non si timbra più */
+function migrateMensa(){
+  var st=loadState(),by={},add={},u=Date.now(),changed=false;
+  st.punches.forEach(function(t){if(st.deleted.indexOf(t)<0&&t<MIG_CUTOFF){(by[keyOf(t)]=by[keyOf(t)]||[]).push(t)}});
+  Object.keys(by).forEach(function(k){
+    var p=by[k].sort(function(a,b){return a-b}),done=false;
+    for(var i=1;i<p.length;i+=2){
+      var t=p[i],ex=st.kinds[t]&&st.kinds[t].k,m=minOfDay(t);
+      if(ex==='skip'){done=true;continue}
+      var isMensa=ex==='mensa'||(!ex&&!done&&m>=720&&m<840);
+      if(!isMensa)continue;
+      done=true;add[t]=1;
+      var nx=p[i+1],nex=nx&&st.kinds[nx]&&st.kinds[nx].k;
+      if(nx&&(nx-t)/MIN<=120&&(!nex||nex==='in'))add[nx]=1;
+    }
+  });
+  Object.keys(add).forEach(function(t){if(!st.kinds[t]||st.kinds[t].k==='mensa'){st.kinds[t]={k:'skip',u:u};changed=true}});
+  if(changed){saveState(st);scheduleSync(500)}
+  return changed;
+}
 /* ============ avvio ============ */
 window.addEventListener('hashchange',readHash);
 document.addEventListener('visibilitychange',function(){if(!document.hidden){derive();render();checkPending();if(Date.now()-lastSync>5000)syncNow()}});
@@ -824,6 +785,7 @@ window.addEventListener('storage',function(){derive();render()});
 window.addEventListener('online',function(){syncNow()});
 derive();
 if(!load(LS_STATE,null))saveState(loadState()); /* migra i dati vecchi */
+migrateMensa();derive();
 readHash();render();renderSetup();renderShortcut();
 if(cfg.token&&cfg.gist)syncNow();else showCloudLocal();
 checkPending();
